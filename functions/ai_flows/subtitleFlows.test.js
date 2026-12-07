@@ -45,6 +45,18 @@ vi.mock('./quotaManagement.js', () => ({
 vi.mock('./cost.js', () => ({
   estimateCost: vi.fn().mockReturnValue(0.0001),
   calculateCost: vi.fn().mockReturnValue(0.00012),
+  extractUsageTokens: vi.fn((res) => {
+    const u = res?.usage || res?.usageMetadata || res?.raw?.usageMetadata || res || {};
+    const inputTokens = u.promptTokenCount ?? u.inputTokens ?? u.promptTokens ?? 0;
+    const outputTokens = u.candidatesTokenCount ?? u.outputTokens ?? u.completionTokens ?? 0;
+    const thoughtsTokens = u.thoughtsTokens ?? u.thoughtsTokenCount ?? 0;
+    return {
+      inputTokens,
+      outputTokens,
+      thoughtsTokens,
+      totalTokens: u.totalTokens ?? u.totalTokenCount ?? (inputTokens + outputTokens + thoughtsTokens),
+    };
+  }),
 }));
 
 vi.mock('./jobLogger.js', () => ({

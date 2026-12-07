@@ -32,9 +32,9 @@ describe('analyzeAudioFlow Dynamic Placeholder Interpolation', () => {
     expect(promptText).toContain('Audio Transcript / Context:\n"I am done with question 3."');
   });
 
-  it('configures gemini-3.5-transcribe-preview as the dedicated audio transcription model', async () => {
+  it('configures gemini-3.5-transcribe as the dedicated audio transcription model', async () => {
     const { AI_TRANSCRIBE_MODEL } = await import('./config.js');
-    expect(AI_TRANSCRIBE_MODEL).toBe('gemini-3.5-transcribe-preview');
+    expect(AI_TRANSCRIBE_MODEL).toBe('gemini-3.5-transcribe');
   });
 });
 
@@ -163,11 +163,11 @@ describe('generateWithResilience and Flow Tools', () => {
       generateSpy.mockRestore();
     });
 
-    it('strips sampling parameters (temperature, topP, topK) when calling gemini-4-argon', async () => {
+    it('strips sampling parameters (temperature, topP, topK) when calling gemini-4 models and migrates deprecated gemini-4-argon', async () => {
       const { ai } = await import('./ai.js');
       const { generateWithResilience } = await import('./analysisFlows.js');
 
-      const mockResponse = { text: 'Gemini 4 Argon reasoning output', usage: { promptTokens: 120, completionTokens: 80 } };
+      const mockResponse = { text: 'Gemini 4 Hydrogen reasoning output', usage: { promptTokens: 120, completionTokens: 80 } };
       const generateSpy = vi.spyOn(ai, 'generate').mockResolvedValueOnce(mockResponse);
 
       const result = await generateWithResilience(
@@ -179,7 +179,7 @@ describe('generateWithResilience and Flow Tools', () => {
       );
 
       expect(result.response).toEqual(mockResponse);
-      expect(result.modelUsed).toBe('gemini-4-argon');
+      expect(result.modelUsed).toBe('gemini-4-hydrogen');
       expect(generateSpy).toHaveBeenCalledWith(
         expect.objectContaining({
           prompt: 'complex reasoning task',

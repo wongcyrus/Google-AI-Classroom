@@ -168,7 +168,7 @@ describe('projectMeetingFlows', () => {
     expect(bobContrib.timestamps).toContain('02:20');
   });
 
-  it('executes Two-Stage gemini-3.5-transcribe-preview diarization + gemini-3.8-flash reasoning across grouped audioClips', async () => {
+  it('executes Two-Stage gemini-3.5-transcribe diarization + gemini-3.8-flash reasoning across grouped audioClips', async () => {
     mockDocGet.mockImplementation(async (path) => {
       if (path === 'classes/it114115/projectMeetings/m_wk5') {
         return {
@@ -225,22 +225,22 @@ describe('projectMeetingFlows', () => {
       return { exists: false };
     });
 
-    // Stage 1 Clip 1 (gemini-3.5-transcribe-preview)
+    // Stage 1 Clip 1 (gemini-3.5-transcribe)
     mockGenerateWithResilience.mockResolvedValueOnce({
       response: {
         text: '[00:00] Speaker 1: Let us start Week 5.\n[00:15] Speaker 2: I am Alice, I completed the Firestore rules.',
         usage: { inputTokens: 300, outputTokens: 80 },
       },
-      modelUsed: 'gemini-3.5-transcribe-preview',
+      modelUsed: 'gemini-3.5-transcribe',
     });
 
-    // Stage 1 Clip 2 (gemini-3.5-transcribe-preview)
+    // Stage 1 Clip 2 (gemini-3.5-transcribe)
     mockGenerateWithResilience.mockResolvedValueOnce({
       response: {
         text: '[00:10] Speaker 3: I am Bob, I built the PC screen recorder hook.',
         usage: { inputTokens: 350, outputTokens: 70 },
       },
-      modelUsed: 'gemini-3.5-transcribe-preview',
+      modelUsed: 'gemini-3.5-transcribe',
     });
 
     // Stage 2 Reasoning (gemini-3.8-flash)
@@ -314,7 +314,7 @@ describe('projectMeetingFlows', () => {
     });
 
     expect(result.success).toBe(true);
-    expect(result.aiModelUsed).toBe('gemini-3.5-transcribe-preview + gemini-3.8-flash');
+    expect(result.aiModelUsed).toBe('gemini-3.5-transcribe + gemini-3.8-flash');
     expect(result.attendanceRecord).toHaveLength(2);
     expect(result.keyInsights.overallGroupProgress).toBe('ahead');
     expect(result.studentContributions[0].workCompleted[0]).toContain('Firestore security rules');
@@ -500,7 +500,7 @@ describe('projectMeetingFlows', () => {
         message: { content: [{ text: '[00:05] Speaker 1: Short cut off.' }] },
         usage: { promptTokenCount: 100, candidatesTokenCount: 20 },
       },
-      modelUsed: 'gemini-3.5-transcribe-preview',
+      modelUsed: 'gemini-3.5-transcribe',
     });
 
     // Stage 1 long-clip recovery via gemini-3.8-flash
@@ -918,7 +918,7 @@ describe('projectMeetingFlows', () => {
       // Transcribe model returns empty text (e.g. low-volume or silence filter)
       mockGenerateWithResilience.mockResolvedValueOnce({
         response: { text: '', usage: { promptTokenCount: 50, candidatesTokenCount: 0 } },
-        modelUsed: 'gemini-3.5-transcribe-preview',
+        modelUsed: 'gemini-3.5-transcribe',
       });
 
       // Fallback model gemini-3.8-flash captures the voice successfully
@@ -1016,7 +1016,7 @@ describe('projectMeetingFlows', () => {
       // Mock Stage 1: voice clip STT
       mockGenerateWithResilience.mockResolvedValueOnce({
         response: { text: '[00:10] Speaker 1 (Alex): Explaining IoT gateway setup.', usage: {} },
-        modelUsed: 'gemini-3.5-transcribe-preview',
+        modelUsed: 'gemini-3.5-transcribe',
       });
       // Mock Stage 1: mobile camera demo clip audio STT
       mockGenerateWithResilience.mockResolvedValueOnce({

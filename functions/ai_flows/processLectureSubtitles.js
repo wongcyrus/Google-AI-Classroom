@@ -16,7 +16,7 @@ import { getFirestore, FieldValue } from 'firebase-admin/firestore';
 import { getStorage } from 'firebase-admin/storage';
 import { FUNCTION_REGION, AI_MODEL, DEFAULT_LECTURE_AI_MODEL } from './config.js';
 import { generateWithResilience } from './analysisFlows.js';
-import { calculateCost, estimateCost } from './cost.js';
+import { calculateCost, estimateCost, extractUsageTokens } from './cost.js';
 import { logJob } from './jobLogger.js';
 import { checkQuota } from './quotaManagement.js';
 import { assertTeacherInClass } from './authHelpers.js';
@@ -1119,7 +1119,8 @@ export async function handleProcessLectureSubtitles(data = {}, context = {}) {
 
     let allSegments = [];
     let chapters = [{ timeSeconds: 0, title: 'Introduction' }];
-    let cumulativeUsage = { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
+    let cumulativeUsage = { promptTokens: 0, completionTokens: 0, thoughtsTokens: 0, totalTokens: 0 };
+    let cumulativeCost = 0;
     let lastModelUsed = preferredModel || AI_MODEL;
 
     try {
@@ -1174,12 +1175,12 @@ The speaker code-switches between Cantonese and English technical terminology (e
       );
 
       lastModelUsed = modelUsed;
-      const u = response.usage || response.usageMetadata || response.raw?.usageMetadata || {};
-      const inTok = u.promptTokens || u.promptTokenCount || u.inputTokens || 0;
-      const outTok = u.completionTokens || u.candidatesTokenCount || u.outputTokens || 0;
-      cumulativeUsage.promptTokens += inTok;
-      cumulativeUsage.completionTokens += outTok;
-      cumulativeUsage.totalTokens += (u.totalTokens || u.totalTokenCount || (inTok + outTok));
+      const u = extractUsageTokens(response);
+      cumulativeUsage.promptTokens += u.inputTokens;
+      cumulativeUsage.completionTokens += u.outputTokens;
+      cumulativeUsage.thoughtsTokens += u.thoughtsTokens;
+      cumulativeUsage.totalTokens += u.totalTokens;
+      cumulativeCost += calculateCost(u, modelUsed);
 
       let parsedData = null;
       if (response.text) {
@@ -1310,17 +1311,21 @@ The speaker code-switches between Cantonese and English technical terminology (e
                 const { response: transRes, modelUsed: tm } = await generateWithResilience(
                   {
                     temperature: 0.1,
+                    config: {
+                      temperature: 0.1,
+                      thinkingConfig: { thinkingBudget: 0 },
+                    },
                     prompt: [{ text: transPrompt }],
                   },
                   activeModel || AI_MODEL
                 );
 
-                const tu = transRes.usage || transRes.usageMetadata || transRes.raw?.usageMetadata || {};
-                const tinTok = tu.promptTokens || tu.promptTokenCount || tu.inputTokens || 0;
-                const toutTok = tu.completionTokens || tu.candidatesTokenCount || tu.outputTokens || 0;
-                cumulativeUsage.promptTokens += tinTok;
-                cumulativeUsage.completionTokens += toutTok;
-                cumulativeUsage.totalTokens += (tu.totalTokens || tu.totalTokenCount || (tinTok + toutTok));
+                const tu = extractUsageTokens(transRes);
+                cumulativeUsage.promptTokens += tu.inputTokens;
+                cumulativeUsage.completionTokens += tu.outputTokens;
+                cumulativeUsage.thoughtsTokens += tu.thoughtsTokens;
+                cumulativeUsage.totalTokens += tu.totalTokens;
+                cumulativeCost += calculateCost(tu, tm || activeModel || AI_MODEL);
 
                 let parsedTrans = parseAiJsonResponse(transRes.text);
                 if (!parsedTrans) {
@@ -1390,21 +1395,24 @@ Output valid JSON with this exact schema:
 }`;
 
           try {
-            const { response: chRes } = await generateWithResilience(
+            const { response: chRes, modelUsed: chModel } = await generateWithResilience(
               {
                 temperature: 0.2,
                 topP: 0.9,
+                config: {
+                  thinkingConfig: { thinkingBudget: 0 },
+                },
                 prompt: [{ text: chapterPrompt }],
               },
               AI_MODEL
             );
 
-            const chu = chRes?.usage || chRes?.usageMetadata || chRes?.raw?.usageMetadata || {};
-            const chinTok = chu.promptTokens || chu.promptTokenCount || chu.inputTokens || 0;
-            const choutTok = chu.completionTokens || chu.candidatesTokenCount || chu.outputTokens || 0;
-            cumulativeUsage.promptTokens += chinTok;
-            cumulativeUsage.completionTokens += choutTok;
-            cumulativeUsage.totalTokens += (chu.totalTokens || chu.totalTokenCount || (chinTok + choutTok));
+            const chu = extractUsageTokens(chRes);
+            cumulativeUsage.promptTokens += chu.inputTokens;
+            cumulativeUsage.completionTokens += chu.outputTokens;
+            cumulativeUsage.thoughtsTokens += chu.thoughtsTokens;
+            cumulativeUsage.totalTokens += chu.totalTokens;
+            cumulativeCost += calculateCost(chu, chModel || AI_MODEL);
 
             let parsedCh = parseAiJsonResponse(chRes.text);
             if (!parsedCh) {
@@ -1426,7 +1434,7 @@ Output valid JSON with this exact schema:
         }
       }
 
-      const aiCost = calculateCost(cumulativeUsage, lastModelUsed);
+      const aiCost = Number(cumulativeCost.toFixed(6)) || calculateCost(cumulativeUsage, lastModelUsed);
       const segments = allSegments;
 
       // Languages to compile: original + target languages
@@ -1518,6 +1526,7 @@ Output valid JSON with this exact schema:
         usage: {
           inputTokens: cumulativeUsage.promptTokens,
           outputTokens: cumulativeUsage.completionTokens,
+          thoughtsTokens: cumulativeUsage.thoughtsTokens,
           totalTokens: cumulativeUsage.totalTokens,
         },
         cost: aiCost,
@@ -1558,9 +1567,10 @@ Output valid JSON with this exact schema:
         usage: {
           inputTokens: cumulativeUsage.promptTokens,
           outputTokens: cumulativeUsage.completionTokens,
+          thoughtsTokens: cumulativeUsage.thoughtsTokens,
           totalTokens: cumulativeUsage.totalTokens,
         },
-        cost: 0,
+        cost: Number(cumulativeCost.toFixed(6)) || 0,
         modelUsed: lastModelUsed || AI_MODEL,
         errorDetails: err.message,
       });

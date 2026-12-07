@@ -6,7 +6,7 @@ import { getFunctions } from 'firebase-admin/functions';
 import { CORS_ORIGINS, FUNCTION_REGION } from './config.js';
 import { generateWithResilience } from './analysisFlows.js';
 import { logJob } from './jobLogger.js';
-import { calculateCost, estimateCost } from './cost.js';
+import { calculateCost, estimateCost, extractUsageTokens } from './cost.js';
 import { checkQuota } from './quotaManagement.js';
 import { assertTeacherInClass } from './authHelpers.js';
 
@@ -435,7 +435,7 @@ Return ONLY raw JSON. Do not wrap in markdown code fence blocks (\`\`\`json).`;
     return { effectiveScore: computedEffectiveScore };
   });
 
-  const usage = response?.usage || response?.usageMetadata || {};
+  const usage = extractUsageTokens(response);
   const cost = calculateCost(usage, modelUsed || preferredModel);
 
   try {
@@ -446,10 +446,7 @@ Return ONLY raw JSON. Do not wrap in markdown code fence blocks (\`\`\`json).`;
       status: isEvaluationFailed ? 'failed' : 'completed',
       promptText,
       mediaPaths: [effectiveVideoPath],
-      usage: {
-        inputTokens: usage.inputTokens ?? usage.promptTokenCount ?? 0,
-        outputTokens: usage.outputTokens ?? usage.candidatesTokenCount ?? 0,
-      },
+      usage,
       cost,
       modelUsed: modelUsed || preferredModel,
       result: isEvaluationFailed

@@ -7,7 +7,7 @@ import { z } from 'genkit';
 import { AI_MODEL, FUNCTION_REGION } from './config.js';
 import { generateWithResilience } from './analysisFlows.js';
 import { logJob } from './jobLogger.js';
-import { calculateCost, estimateCost } from './cost.js';
+import { calculateCost, estimateCost, extractUsageTokens } from './cost.js';
 import { checkQuota } from './quotaManagement.js';
 
 const db = getFirestore();
@@ -70,7 +70,7 @@ Keep questions concise, practical, and unambiguous.`;
     throw new Error('Failed to generate valid question bank format from AI');
   }
 
-  const usage = response?.usage || response?.usageMetadata || {};
+  const usage = extractUsageTokens(response);
   const cost = calculateCost(usage, modelUsed || targetModel);
   if (classId) {
     try {
@@ -80,10 +80,7 @@ Keep questions concise, practical, and unambiguous.`;
         status: 'completed',
         promptText: prompt,
         mediaPaths: [],
-        usage: {
-          inputTokens: usage.inputTokens ?? usage.promptTokenCount ?? 0,
-          outputTokens: usage.outputTokens ?? usage.candidatesTokenCount ?? 0,
-        },
+        usage,
         cost,
         modelUsed: modelUsed || targetModel,
         result: `Generated ${output.questions.length} bingo questions on "${topic}"`,
@@ -406,7 +403,7 @@ You MUST choose a completely DIFFERENT detail, spoken concept, code line, toolba
           }, AI_MODEL);
 
           lastUsedModel = modelUsed || AI_MODEL;
-          lastUsage = response?.usage || response?.usageMetadata || {};
+          lastUsage = extractUsageTokens(response);
 
           if (response?.output?.question) {
             if (recentQuestions.length === 0 || !isDuplicateQuestion(response.output.question, recentQuestions)) {
@@ -428,10 +425,7 @@ You MUST choose a completely DIFFERENT detail, spoken concept, code line, toolba
                 status: 'completed',
                 promptText: promptText,
                 mediaPaths: [redactedMediaPath],
-                usage: {
-                  inputTokens: lastUsage.inputTokens ?? lastUsage.promptTokenCount ?? 0,
-                  outputTokens: lastUsage.outputTokens ?? lastUsage.candidatesTokenCount ?? 0,
-                },
+                usage: lastUsage,
                 cost,
                 modelUsed: lastUsedModel,
                 result: candidateOutput.question,
@@ -582,7 +576,7 @@ THREE options MUST be plausible distractors.`;
         }, AI_MODEL);
 
         if (response.output) {
-          const usage = response?.usage || response?.usageMetadata || {};
+          const usage = extractUsageTokens(response);
           const cost = calculateCost(usage, modelUsed || AI_MODEL);
           if (classId) {
             try {
@@ -593,10 +587,7 @@ THREE options MUST be plausible distractors.`;
                 status: 'completed',
                 promptText,
                 mediaPaths: [redactedMediaPath],
-                usage: {
-                  inputTokens: usage.inputTokens ?? usage.promptTokenCount ?? 0,
-                  outputTokens: usage.outputTokens ?? usage.candidatesTokenCount ?? 0,
-                },
+                usage,
                 cost,
                 modelUsed: modelUsed || AI_MODEL,
                 result: response.output.question,

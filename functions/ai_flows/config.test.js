@@ -27,9 +27,9 @@ describe('functions/ai_flows/config.js Suite', () => {
     expect(FUNCTION_REGION).toBeDefined();
     expect(CORS_ORIGINS).toBe(true);
     expect(AI_MODEL).toBe('gemini-3.5-flash-lite');
-    expect(AI_TRANSCRIBE_MODEL).toBe('gemini-3.5-transcribe-preview');
+    expect(AI_TRANSCRIBE_MODEL).toBe('gemini-3.5-transcribe');
     expect(DEFAULT_LECTURE_AI_MODEL).toBe('gemini-3.8-flash');
-    expect(SUPPORTED_LECTURE_AI_MODELS).toEqual(['gemini-4-argon', 'gemini-3.8-flash', 'gemini-3.5-flash-lite']);
+    expect(SUPPORTED_LECTURE_AI_MODELS).toEqual(['gemini-4-carbon', 'gemini-4-neon', 'gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.5-flash-lite']);
     expect(DEFAULT_SAFETY_SETTINGS).toBeDefined();
     expect(DEFAULT_SAFETY_SETTINGS.length).toBe(4);
     expect(VERTEX_AI_LOCATION).toBe('global');

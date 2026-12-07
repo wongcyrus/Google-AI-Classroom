@@ -838,16 +838,16 @@ export const syncGeminiPricing = onSchedule({
     const VERTEX_SERVICE_ID = 'C7E2-9256-1C43';
     const STORAGE_SERVICE_ID = '95FF-2EF5-5EA1';
     const pricingData = {
-      'gemini-4-argon': { input: 2.00, output: 10.00 },
-      'gemini-3.5-flash-lite': { input: 0.30, output: 2.50 },
+      'gemini-4-carbon': { input: 4.00, output: 20.00 },
+      'gemini-4-neon': { input: 3.00, output: 15.00 },
+      'gemini-4-hydrogen': { input: 1.50, output: 7.50 },
       'gemini-3.8-flash': { input: 0.75, output: 3.75 },
-      'gemini-3.7-flash': { input: 0.75, output: 3.75 },
-      'gemini-3.7-pro': { input: 3.00, output: 15.00 },
-      'gemini-3.5-transcribe': { input: 0.50, output: 2.50 },
-      'gemini-3.5-transcribe-preview': { input: 0.50, output: 2.50 },
-      'gemini-3.5-transcribe-live': { input: 0.60, output: 3.00 },
-      'gemini-3.5-transcribe-live-preview': { input: 0.60, output: 3.00 },
-      'gemini-3.1-flash-live-preview': { input: 0.60, output: 2.50 },
+      'gemini-3.5-flash-lite': { input: 0.15, output: 1.25 },
+      'gemini-3.5-transcribe': { input: 2.00, output: 12.00 },
+      'gemini-3.5-transcribe-preview': { input: 2.00, output: 12.00 },
+      'gemini-3.5-transcribe-live': { input: 3.50, output: 21.00 },
+      'gemini-3.5-transcribe-live-preview': { input: 3.50, output: 21.00 },
+      'gemini-4-argon': { input: 2.00, output: 10.00 },
       'cloud-storage': {
         unit: 'GiB/month',
         ratePerGibMonth: 0.023,

@@ -156,6 +156,18 @@ vi.mock('./jobLogger.js', () => ({
 vi.mock('./cost.js', () => ({
   calculateCost: vi.fn(() => 0.042),
   estimateCost: vi.fn(() => 0.01),
+  extractUsageTokens: vi.fn((res) => {
+    const u = res?.usage || res?.usageMetadata || res?.raw?.usageMetadata || res || {};
+    const inputTokens = u.promptTokenCount ?? u.inputTokens ?? u.promptTokens ?? 0;
+    const outputTokens = u.candidatesTokenCount ?? u.outputTokens ?? u.completionTokens ?? 0;
+    const thoughtsTokens = u.thoughtsTokens ?? u.thoughtsTokenCount ?? 0;
+    return {
+      inputTokens,
+      outputTokens,
+      thoughtsTokens,
+      totalTokens: u.totalTokens ?? u.totalTokenCount ?? (inputTokens + outputTokens + thoughtsTokens),
+    };
+  }),
 }));
 
 import {

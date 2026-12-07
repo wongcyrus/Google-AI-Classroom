@@ -4,7 +4,7 @@ import { getStorage } from 'firebase-admin/storage';
 import { CORS_ORIGINS, FUNCTION_REGION } from './config.js';
 import { generateWithResilience } from './analysisFlows.js';
 import { logJob } from './jobLogger.js';
-import { calculateCost, estimateCost } from './cost.js';
+import { calculateCost, estimateCost, extractUsageTokens } from './cost.js';
 import { checkQuota } from './quotaManagement.js';
 import { assertTeacherInClass } from './authHelpers.js';
 
@@ -173,7 +173,7 @@ Return ONLY the raw JSON object. Do not wrap in markdown code blocks (\`\`\`json
     }));
   }
 
-  const usage = response?.usage || response?.usageMetadata || {};
+  const usage = extractUsageTokens(response);
   const cost = calculateCost(usage, modelUsed || preferredModel);
 
   if (classId && classId !== 'unknown_class') {
@@ -184,10 +184,7 @@ Return ONLY the raw JSON object. Do not wrap in markdown code blocks (\`\`\`json
         status: 'completed',
         promptText: metaPrompt,
         mediaPaths: demoVideoPath ? [demoVideoPath] : [],
-        usage: {
-          inputTokens: usage.inputTokens ?? usage.promptTokenCount ?? 0,
-          outputTokens: usage.outputTokens ?? usage.candidatesTokenCount ?? 0,
-        },
+        usage,
         cost,
         modelUsed: modelUsed || preferredModel,
         result: JSON.stringify(parsed).substring(0, 300),

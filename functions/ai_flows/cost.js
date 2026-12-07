@@ -1,18 +1,16 @@
 // Default baseline pricing lookup table for Gemini models in USD per 1 million tokens (Input / Output)
 export const MODEL_PRICING = {
-  'gemini-4-argon': { input: 2.00, output: 10.00 },
-  'gemini-3.5-flash-lite': { input: 0.30, output: 2.50 },
+  'gemini-4-carbon': { input: 4.00, output: 20.00 },
+  'gemini-4-neon': { input: 3.00, output: 15.00 },
+  'gemini-4-hydrogen': { input: 1.50, output: 7.50 },
   'gemini-3.8-flash': { input: 0.75, output: 3.75 },
-  'gemini-3.7-flash': { input: 0.75, output: 3.75 },
-  'gemini-3.7-pro': { input: 3.00, output: 15.00 },
-  'gemini-3.5-transcribe': { input: 0.50, output: 2.50 },
-  'gemini-3.5-transcribe-preview': { input: 0.50, output: 2.50 },
-  'gemini-3.5-transcribe-live': { input: 0.60, output: 3.00 },
-  'gemini-3.5-transcribe-live-preview': { input: 0.60, output: 3.00 },
-  'gemini-3.1-flash-live-preview': { input: 0.60, output: 2.50 },
-  'gemini-2.5-flash': { input: 0.30, output: 2.50 },
-  'gemini-2.0-flash': { input: 0.10, output: 0.40 },
-  'gemini-1.5-flash': { input: 0.075, output: 0.30 },
+  'gemini-3.5-flash-lite': { input: 0.15, output: 1.25 },
+  'gemini-3.5-transcribe': { input: 2.00, output: 12.00 },
+  'gemini-3.5-transcribe-live': { input: 3.50, output: 21.00 },
+  // Legacy / preview aliases kept for historical aiJobs cost lookups
+  'gemini-4-argon': { input: 2.00, output: 10.00 },
+  'gemini-3.5-transcribe-preview': { input: 2.00, output: 12.00 },
+  'gemini-3.5-transcribe-live-preview': { input: 3.50, output: 21.00 },
 };
 
 export const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
@@ -94,13 +92,61 @@ const CHARS_PER_TOKEN_ESTIMATE = 4;
 const TOKENS_PER_IMAGE_ESTIMATE = 258;
 
 /**
+ * Extracts normalized token counts (including thinking tokens) from a Genkit/Vertex response or usage object.
+ * @param {object} responseOrUsage - Genkit response or raw usageMetadata object.
+ * @returns {{ inputTokens: number, outputTokens: number, thoughtsTokens: number, totalTokens: number }}
+ */
+export function extractUsageTokens(responseOrUsage) {
+  if (!responseOrUsage || typeof responseOrUsage !== 'object') {
+    return { inputTokens: 0, outputTokens: 0, thoughtsTokens: 0, totalTokens: 0 };
+  }
+  const u =
+    responseOrUsage.usage ||
+    responseOrUsage.usageMetadata ||
+    responseOrUsage.raw?.usageMetadata ||
+    responseOrUsage;
+
+  const inputTokens = Math.max(
+    0,
+    Number(
+      u.promptTokenCount ??
+      u.inputTokens ??
+      u.promptTokens ??
+      u.inputTokenCount ??
+      0
+    ) || 0
+  );
+  const outputTokens = Math.max(
+    0,
+    Number(
+      u.candidatesTokenCount ??
+      u.outputTokens ??
+      u.completionTokens ??
+      u.candidatesTokens ??
+      u.outputTokenCount ??
+      0
+    ) || 0
+  );
+  const thoughtsTokens = Math.max(
+    0,
+    Number(
+      u.thoughtsTokens ??
+      u.thoughtsTokenCount ??
+      u.thinkingTokens ??
+      0
+    ) || 0
+  );
+  const rawTotal = Number(u.totalTokens ?? u.totalTokenCount ?? 0) || 0;
+  const totalTokens = Math.max(rawTotal, inputTokens + outputTokens + thoughtsTokens);
+
+  return { inputTokens, outputTokens, thoughtsTokens, totalTokens };
+}
+
+/**
  * Calculates the actual cost of an AI job based on the usage metadata from the API response.
- * Handles all standard token property names across Genkit, Google GenAI SDK, and Vertex AI.
+ * Handles all standard token property names across Genkit, Google GenAI SDK, and Vertex AI,
+ * including thinking tokens (thoughtsTokens / thoughtsTokenCount) billed at the output rate.
  * @param {object} usageMetadata - The usage metadata object from the AI response.
- * @param {number} [usageMetadata.promptTokenCount] - The number of tokens in the input.
- * @param {number} [usageMetadata.inputTokens] - The number of tokens in the input (Genkit format).
- * @param {number} [usageMetadata.candidatesTokenCount] - The number of tokens in the output.
- * @param {number} [usageMetadata.outputTokens] - The number of tokens in the output (Genkit format).
  * @param {string} [model] - The AI model identifier.
  * @returns {number} The calculated cost in USD.
  */
@@ -109,31 +155,12 @@ export function calculateCost(usageMetadata, model = DEFAULT_MODEL) {
     return 0;
   }
   const pricing = getModelPricing(model);
-  const promptTokens = Math.max(
-    0,
-    Number(
-      usageMetadata.promptTokenCount ??
-      usageMetadata.inputTokens ??
-      usageMetadata.promptTokens ??
-      usageMetadata.inputTokenCount ??
-      0
-    )
-  );
-  const candidatesTokens = Math.max(
-    0,
-    Number(
-      usageMetadata.candidatesTokenCount ??
-      usageMetadata.outputTokens ??
-      usageMetadata.completionTokens ??
-      usageMetadata.candidatesTokens ??
-      usageMetadata.outputTokenCount ??
-      0
-    )
-  );
+  const { inputTokens: promptTokens, outputTokens: candidatesTokens, thoughtsTokens } =
+    extractUsageTokens(usageMetadata);
   const inputRate = pricing?.input ?? MODEL_PRICING[DEFAULT_MODEL].input;
   const outputRate = pricing?.output ?? MODEL_PRICING[DEFAULT_MODEL].output;
   const inputCost = (promptTokens / 1000000) * inputRate;
-  const outputCost = (candidatesTokens / 1000000) * outputRate;
+  const outputCost = ((candidatesTokens + thoughtsTokens) / 1000000) * outputRate;
   return Number((inputCost + outputCost).toFixed(6)) || 0;
 }
 

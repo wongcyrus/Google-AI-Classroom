@@ -11,7 +11,7 @@ import {
   DEFAULT_SAFETY_SETTINGS,
 } from './config.js';
 import { generateWithResilience } from './analysisFlows.js';
-import { calculateCost, estimateCost } from './cost.js';
+import { calculateCost, estimateCost, extractUsageTokens } from './cost.js';
 import { logJob } from './jobLogger.js';
 import { checkQuota } from './quotaManagement.js';
 import { isAdminCaller, isTeacherInClassData, isStudentInClassData } from './authHelpers.js';
@@ -465,7 +465,7 @@ Respond strictly with valid JSON matching this structure:
     status: 'completed',
     promptText: prompt.slice(0, 2000),
     mediaPaths: [],
-    usage: { inputTokens, outputTokens },
+    usage,
     cost,
     modelUsed,
     result: JSON.stringify({
@@ -696,12 +696,10 @@ Note: \`coachingStyle\` must be one of: \`"active_technical_mentor"\`, \`"struct
     },
     reasoningModel,
     DEFAULT_LECTURE_AI_MODEL || 'gemini-3.8-flash',
-    'gemini-4-argon'
+    'gemini-4-hydrogen'
   );
 
-  const usage = response.usage || {};
-  const inputTokens = usage.inputTokens ?? usage.promptTokenCount ?? 0;
-  const outputTokens = usage.outputTokens ?? usage.candidatesTokenCount ?? 0;
+  const usage = extractUsageTokens(response);
   const cost = calculateCost(usage, modelUsed);
 
   let rawText = (response.text || '').trim();
@@ -815,7 +813,7 @@ Note: \`coachingStyle\` must be one of: \`"active_technical_mentor"\`, \`"struct
     status: 'completed',
     promptText: prompt.slice(0, 2000),
     mediaPaths: [],
-    usage: { inputTokens, outputTokens },
+    usage,
     cost,
     modelUsed,
     result: JSON.stringify({
@@ -976,7 +974,7 @@ export async function handleAnalyzeProjectMeeting({
     );
   }
 
-  const transcribeModel = AI_TRANSCRIBE_MODEL || 'gemini-3.5-transcribe-preview';
+  const transcribeModel = AI_TRANSCRIBE_MODEL || 'gemini-3.5-transcribe';
   const reasoningModel = preferredModel || meetingData.aiModel || DEFAULT_LECTURE_AI_MODEL || 'gemini-3.8-flash';
   const mediaPlaceholders = [
     ...rawClips,
@@ -1013,11 +1011,12 @@ export async function handleAnalyzeProjectMeeting({
   let totalCost = 0;
   let totalInputTokens = 0;
   let totalOutputTokens = 0;
+  let totalThoughtsTokens = 0;
   const modelsUsedSet = new Set();
 
   try {
     // =========================================================================
-    // STAGE 1: Acoustic Speaker Diarization with `gemini-3.5-transcribe-preview`
+    // STAGE 1: Acoustic Speaker Diarization with `gemini-3.5-transcribe`
     // =========================================================================
     const clipTranscripts = [];
     let cumulativeOffsetSeconds = 0;
@@ -1079,11 +1078,11 @@ export async function handleAnalyzeProjectMeeting({
 Identify distinct voices using speaker diarization labels with [MM:SS] timestamps (e.g., [00:05] Speaker 1: ..., [00:42] Speaker 2: ...).${presenterHint}
 If a speaker states their name or is addressed by name, include their name next to the speaker label (e.g., [00:42] Speaker 2 (Alice): ...).`;
 
-      // For clips longer than 1700s (~28 min), gemini-3.5-transcribe-preview hard-limits at 45000 tokens (1800s).
-      // Prioritize gemini-4-argon for long clips, or transcribeModel with fallback to gemini-3.8-flash and gemini-4-argon.
-      const initialSttModel = clipDurationSecs > 1700 ? 'gemini-4-argon' : transcribeModel;
-      const secondarySttModel = initialSttModel === 'gemini-4-argon' ? DEFAULT_LECTURE_AI_MODEL : DEFAULT_LECTURE_AI_MODEL;
-      const tertiarySttModel = 'gemini-4-argon';
+      // For clips longer than 1700s (~28 min), gemini-3.5-transcribe hard-limits at 45000 tokens (1800s).
+      // Prioritize gemini-4-hydrogen for long clips, or transcribeModel with fallback to gemini-3.8-flash and gemini-4-hydrogen.
+      const initialSttModel = clipDurationSecs > 1700 ? 'gemini-4-hydrogen' : transcribeModel;
+      const secondarySttModel = initialSttModel === 'gemini-4-hydrogen' ? DEFAULT_LECTURE_AI_MODEL : DEFAULT_LECTURE_AI_MODEL;
+      const tertiarySttModel = 'gemini-4-hydrogen';
 
       const { response: sttResponse, modelUsed: sttModelUsed } = await generateWithResilience(
         {
@@ -1102,9 +1101,10 @@ If a speaker states their name or is addressed by name, include their name next 
       );
 
       modelsUsedSet.add(sttModelUsed);
-      const sttUsage = sttResponse.usage || {};
-      totalInputTokens += sttUsage.inputTokens ?? sttUsage.promptTokenCount ?? 0;
-      totalOutputTokens += sttUsage.outputTokens ?? sttUsage.candidatesTokenCount ?? 0;
+      const sttUsage = extractUsageTokens(sttResponse);
+      totalInputTokens += sttUsage.inputTokens;
+      totalOutputTokens += sttUsage.outputTokens;
+      totalThoughtsTokens += sttUsage.thoughtsTokens;
       totalCost += calculateCost(sttUsage, sttModelUsed);
 
       let clipText = (sttResponse.text || '').trim();
@@ -1117,8 +1117,8 @@ If a speaker states their name or is addressed by name, include their name next 
       }
 
       // Safeguard: If transcribeModel returned empty or no-speech text on a recorded clip,
-      // fall back to multimodal DEFAULT_LECTURE_AI_MODEL (gemini-3.8-flash) or gemini-4-argon
-      if (!clipText && sttModelUsed !== 'gemini-4-argon') {
+      // fall back to multimodal DEFAULT_LECTURE_AI_MODEL (gemini-3.8-flash) or gemini-4-hydrogen
+      if (!clipText && sttModelUsed !== 'gemini-4-hydrogen') {
         const emptyFallbackModel = DEFAULT_LECTURE_AI_MODEL || 'gemini-3.8-flash';
         const { response: fallbackSttResponse, modelUsed: fallbackSttModel } = await generateWithResilience(
           {
@@ -1133,12 +1133,13 @@ If a speaker states their name or is addressed by name, include their name next 
             ],
           },
           emptyFallbackModel,
-          'gemini-4-argon'
+          'gemini-4-hydrogen'
         );
         modelsUsedSet.add(fallbackSttModel);
-        const fbUsage = fallbackSttResponse.usage || {};
-        totalInputTokens += fbUsage.inputTokens ?? fbUsage.promptTokenCount ?? 0;
-        totalOutputTokens += fbUsage.outputTokens ?? fbUsage.candidatesTokenCount ?? 0;
+        const fbUsage = extractUsageTokens(fallbackSttResponse);
+        totalInputTokens += fbUsage.inputTokens;
+        totalOutputTokens += fbUsage.outputTokens;
+        totalThoughtsTokens += fbUsage.thoughtsTokens;
         totalCost += calculateCost(fbUsage, fallbackSttModel);
 
         clipText = (fallbackSttResponse.text || '').trim();
@@ -1151,8 +1152,8 @@ If a speaker states their name or is addressed by name, include their name next 
         }
       }
 
-      // Long-meeting safeguard (e.g. 20-60 min single clip): if gemini-3.5-transcribe-preview
-      // prematurely cut off on a mid-meeting silence pause, recover full-length diarization via gemini-3.8-flash or gemini-4-argon
+      // Long-meeting safeguard (e.g. 20-60 min single clip): if gemini-3.5-transcribe
+      // prematurely cut off on a mid-meeting silence pause, recover full-length diarization via gemini-3.8-flash or gemini-4-hydrogen
       if (
         sttModelUsed === transcribeModel &&
         isLongClipTranscriptTruncated(clipText, clipDurationSecs)
@@ -1173,12 +1174,13 @@ If a speaker states their name or is addressed by name, include their name next 
             ],
           },
           longFallbackModel,
-          'gemini-4-argon'
+          'gemini-4-hydrogen'
         );
         modelsUsedSet.add(fullSttModel);
-        const fullUsage = fullSttResponse.usage || {};
-        totalInputTokens += fullUsage.inputTokens ?? fullUsage.promptTokenCount ?? 0;
-        totalOutputTokens += fullUsage.outputTokens ?? fullUsage.candidatesTokenCount ?? 0;
+        const fullUsage = extractUsageTokens(fullSttResponse);
+        totalInputTokens += fullUsage.inputTokens;
+        totalOutputTokens += fullUsage.outputTokens;
+        totalThoughtsTokens += fullUsage.thoughtsTokens;
         totalCost += calculateCost(fullUsage, fullSttModel);
 
         const recoveredText = (fullSttResponse.text || '').trim();
@@ -1243,9 +1245,10 @@ If a speaker states their name or is addressed by name, include their name next 
           DEFAULT_LECTURE_AI_MODEL || 'gemini-3.8-flash'
         );
         modelsUsedSet.add(vSttModel);
-        const vUsage = vSttResp.usage || {};
-        totalInputTokens += vUsage.inputTokens ?? vUsage.promptTokenCount ?? 0;
-        totalOutputTokens += vUsage.outputTokens ?? vUsage.candidatesTokenCount ?? 0;
+        const vUsage = extractUsageTokens(vSttResp);
+        totalInputTokens += vUsage.inputTokens;
+        totalOutputTokens += vUsage.outputTokens;
+        totalThoughtsTokens += vUsage.thoughtsTokens;
         totalCost += calculateCost(vUsage, vSttModel);
 
         const vText = (vSttResp.text || '').trim();
@@ -1466,13 +1469,14 @@ Respond strictly with valid JSON matching this exact structure:
       },
       reasoningModel,
       DEFAULT_LECTURE_AI_MODEL,
-      'gemini-4-argon'
+      'gemini-4-hydrogen'
     );
 
     modelsUsedSet.add(reasoningModelUsed);
-    const reasoningUsage = reasoningResponse.usage || {};
-    totalInputTokens += reasoningUsage.inputTokens ?? reasoningUsage.promptTokenCount ?? 0;
-    totalOutputTokens += reasoningUsage.outputTokens ?? reasoningUsage.candidatesTokenCount ?? 0;
+    const reasoningUsage = extractUsageTokens(reasoningResponse);
+    totalInputTokens += reasoningUsage.inputTokens;
+    totalOutputTokens += reasoningUsage.outputTokens;
+    totalThoughtsTokens += reasoningUsage.thoughtsTokens;
     totalCost += calculateCost(reasoningUsage, reasoningModelUsed);
 
     let rawJsonText = (reasoningResponse.text || '').trim();
@@ -1579,6 +1583,8 @@ Respond strictly with valid JSON matching this exact structure:
       usage: {
         inputTokens: totalInputTokens,
         outputTokens: totalOutputTokens,
+        thoughtsTokens: totalThoughtsTokens,
+        totalTokens: totalInputTokens + totalOutputTokens + totalThoughtsTokens,
       },
       cost: totalCost,
       modelUsed: combinedModelLabel,

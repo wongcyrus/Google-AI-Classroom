@@ -153,7 +153,9 @@ const PromptForm = ({
                             title="Select Gemini model for prompt optimization"
                             style={{ padding: '4px 8px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '0.82rem', backgroundColor: '#fff' }}
                         >
-                            <option value="gemini-4-argon">🧠 Gemini 4 Argon</option>
+                            <option value="gemini-4-hydrogen">🧬 Gemini 4 Hydrogen</option>
+                            <option value="gemini-4-neon">⚡ Gemini 4 Neon</option>
+                            <option value="gemini-4-carbon">🧠 Gemini 4 Carbon</option>
                             <option value="gemini-3.8-flash">✨ Gemini 3.8 Flash</option>
                             <option value="gemini-3.5-flash-lite">⚡ Gemini 3.5 Flash-Lite</option>
                         </select>

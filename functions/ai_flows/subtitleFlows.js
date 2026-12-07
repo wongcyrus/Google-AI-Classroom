@@ -5,7 +5,7 @@ import { z } from 'genkit';
 import { AI_MODEL } from './config.js';
 import { generateWithResilience } from './analysisFlows.js';
 import { checkQuota } from './quotaManagement.js';
-import { estimateCost, calculateCost } from './cost.js';
+import { estimateCost, calculateCost, extractUsageTokens } from './cost.js';
 import { logJob } from './jobLogger.js';
 
 const db = getFirestore();
@@ -175,13 +175,10 @@ Guidelines:
     }
   }
 
-  // Calculate actual cost based on usage or usageMetadata
-  const usage = response.usage || response.usageMetadata || response.raw?.usageMetadata || {};
-  const inputTokens = usage.promptTokens || usage.promptTokenCount || usage.inputTokens || 0;
-  const outputTokens = usage.completionTokens || usage.candidatesTokenCount || usage.outputTokens || 0;
-  const totalTokens = usage.totalTokens || usage.totalTokenCount || (inputTokens + outputTokens);
+  // Calculate actual cost based on usage or usageMetadata (including thoughtsTokens)
+  const usage = extractUsageTokens(response);
 
-  const actualCost = (inputTokens > 0 || outputTokens > 0)
+  const actualCost = (usage.inputTokens > 0 || usage.outputTokens > 0 || usage.thoughtsTokens > 0)
     ? calculateCost(usage, modelUsed)
     : estimatedCost;
 
@@ -194,11 +191,7 @@ Guidelines:
       status: 'completed',
       promptText: trimmedText,
       mediaPaths: [],
-      usage: {
-        inputTokens,
-        outputTokens,
-        totalTokens,
-      },
+      usage,
       cost: actualCost,
       modelUsed,
     });

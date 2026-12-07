@@ -6,7 +6,7 @@ import { z } from 'genkit';
 import { AI_TEMPERATURE, AI_TOP_P, AI_MODEL, AI_TRANSCRIBE_MODEL, DEFAULT_SAFETY_SETTINGS } from './config.js';
 import { sendMessageToStudent, recordIrregularity, recordVideoIrregularity, recordStudentProgress, sendMessageToTeacher, recordScreenshotAnalysis, recordActualWorkingTime, recordTaskDuration, recordLessonFeedback, recordLessonSummary, recordAudioIrregularity, recordAudioAudit } from './aiTools.js';
 import { checkQuota } from './quotaManagement.js';
-import { estimateCost, calculateCost } from './cost.js';
+import { estimateCost, calculateCost, extractUsageTokens } from './cost.js';
 import { logJob } from './jobLogger.js';
 import { interpolatePromptPlaceholders } from './promptInterpolation.js';
 import {
@@ -42,12 +42,15 @@ export async function generateWithResilience(
   fallbackModel = 'gemini-3.5-flash-lite',
   highTierFallbackModel = null
 ) {
-  const modelsToTry = [preferredModel];
-  if (fallbackModel && !modelsToTry.includes(fallbackModel)) {
-    modelsToTry.push(fallbackModel);
+  const normalizeDeprecatedModel = (m) => (m === 'gemini-4-argon' ? 'gemini-4-hydrogen' : m);
+  const modelsToTry = [normalizeDeprecatedModel(preferredModel)];
+  const normFallback = normalizeDeprecatedModel(fallbackModel);
+  if (normFallback && !modelsToTry.includes(normFallback)) {
+    modelsToTry.push(normFallback);
   }
-  if (highTierFallbackModel && !modelsToTry.includes(highTierFallbackModel)) {
-    modelsToTry.push(highTierFallbackModel);
+  const normHighTier = normalizeDeprecatedModel(highTierFallbackModel);
+  if (normHighTier && !modelsToTry.includes(normHighTier)) {
+    modelsToTry.push(normHighTier);
   }
 
   let lastError = null;
@@ -56,10 +59,20 @@ export async function generateWithResilience(
     const maxAttempts = 3;
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
-        const baseConfig = generateConfig?.config && typeof generateConfig.config === 'object' ? generateConfig.config : {};
+        const explicitConfig = generateConfig?.config && typeof generateConfig.config === 'object' ? generateConfig.config : {};
+        const baseConfig = {
+          ...(generateConfig?.temperature !== undefined ? { temperature: generateConfig.temperature } : {}),
+          ...(generateConfig?.topP !== undefined ? { topP: generateConfig.topP } : {}),
+          ...(generateConfig?.topK !== undefined ? { topK: generateConfig.topK } : {}),
+          ...explicitConfig,
+        };
         const configWithSafety = {
           ...baseConfig,
           safetySettings: baseConfig.safetySettings || DEFAULT_SAFETY_SETTINGS,
+          // Global default: disable thinking (thinkingBudget: 0) to prevent cost inflation & timeout kills
+          thinkingConfig: baseConfig.thinkingConfig !== undefined
+            ? baseConfig.thinkingConfig
+            : { thinkingBudget: 0 },
         };
         let effectiveGenerateConfig = {
           ...generateConfig,
@@ -183,7 +196,7 @@ export const analyzeImageFlow = ai.defineFlow(
           maxToolRoundtrips: 10,
         }, activeModel);
         console.log(`AI response usage (${actualModel}):`, response.usage);
-        const usage = response.usage || {};
+        const usage = extractUsageTokens(response);
         const cost = calculateCost(usage, actualModel);
 
         await logJob({
@@ -194,10 +207,7 @@ export const analyzeImageFlow = ai.defineFlow(
           status: 'completed',
           promptText: fullPrompt.find(p => p.text)?.text,
           mediaPaths: media.map(m => m.media.url),
-          usage: {
-            inputTokens: usage.inputTokens ?? usage.promptTokenCount ?? usage.promptTokens ?? 0,
-            outputTokens: usage.outputTokens ?? usage.candidatesTokenCount ?? usage.completionTokens ?? 0,
-          },
+          usage,
           cost,
           modelUsed: actualModel,
           result: response.text,
@@ -319,7 +329,7 @@ export const analyzeSingleVideoFlow = ai.defineFlow(
         maxToolRoundtrips: 10,
       }, activeModel);
       console.log(`AI video response usage (${actualModel}):`, response.usage);
-      const usage = response.usage || {};
+      const usage = extractUsageTokens(response);
       const cost = calculateCost(usage, actualModel);
 
       const jobId = await logJob({
@@ -331,10 +341,7 @@ export const analyzeSingleVideoFlow = ai.defineFlow(
         promptText: fullPrompt.find(p => p.text)?.text,
         promptHash,
         mediaPaths: media.map(m => m.media.url),
-        usage: {
-          inputTokens: usage.inputTokens ?? usage.promptTokenCount ?? usage.promptTokens ?? 0,
-          outputTokens: usage.outputTokens ?? usage.candidatesTokenCount ?? usage.completionTokens ?? 0,
-        },
+        usage,
         cost,
         modelUsed: actualModel,
         result: response.text,
@@ -420,7 +427,7 @@ export const analyzeAllImagesFlow = ai.defineFlow(
         maxToolRoundtrips,
       }, activeModel);
       console.log(`AI all-images response usage (${actualModel}):`, response.usage);
-      const usage = response.usage || {};
+      const usage = extractUsageTokens(response);
       const cost = calculateCost(usage, actualModel);
 
       await logJob({
@@ -429,10 +436,7 @@ export const analyzeAllImagesFlow = ai.defineFlow(
         status: 'completed',
         promptText: fullPrompt.find(p => p.text)?.text,
         mediaPaths: media.map(m => m.media.url),
-        usage: {
-          inputTokens: usage.inputTokens ?? usage.promptTokenCount ?? usage.promptTokens ?? 0,
-          outputTokens: usage.outputTokens ?? usage.candidatesTokenCount ?? usage.completionTokens ?? 0,
-        },
+        usage,
         cost,
         modelUsed: actualModel,
         result: response.text,
@@ -553,7 +557,7 @@ Respond ONLY with valid JSON in this exact structure:
         prompt: fullPrompt,
       }, activeModel);
 
-      const usage = response.usage || {};
+      const usage = extractUsageTokens(response);
       const cost = calculateCost(usage, actualModel);
 
       let parsed;
@@ -581,10 +585,7 @@ Respond ONLY with valid JSON in this exact structure:
         status: 'completed',
         promptText,
         mediaPaths: [webcamUrl],
-        usage: {
-          inputTokens: usage.inputTokens ?? usage.promptTokenCount ?? usage.promptTokens ?? 0,
-          outputTokens: usage.outputTokens ?? usage.candidatesTokenCount ?? usage.completionTokens ?? 0,
-        },
+        usage,
         cost,
         modelUsed: actualModel,
         result: JSON.stringify(parsed),
@@ -648,7 +649,7 @@ export const analyzeAudioFlow = ai.defineFlow(
         throw new HttpsError('permission-denied', 'Caller is not authorized to analyze audio for this student in this class.');
       }
     }
-    const transcribeModel = model || AI_TRANSCRIBE_MODEL || 'gemini-3.5-transcribe-preview';
+    const transcribeModel = model || AI_TRANSCRIBE_MODEL || 'gemini-3.5-transcribe';
     const reasoningModel = AI_MODEL || 'gemini-3.5-flash-lite';
     const suppliedTranscript = transcript.trim();
 
@@ -705,13 +706,14 @@ export const analyzeAudioFlow = ai.defineFlow(
             .join(' ')
             .trim();
         }
-        transcribeUsage = transcribeResponse.usage || {};
+        transcribeUsage = extractUsageTokens(transcribeResponse);
       }
       let totalCost = actualTranscribeModel
         ? calculateCost(transcribeUsage, actualTranscribeModel)
         : 0;
       let auditSummary = '';
       let actualReasoningModel = null;
+      let reasoningUsage = { inputTokens: 0, outputTokens: 0, thoughtsTokens: 0, totalTokens: 0 };
 
       // -------------------------------------------------------------
       // Step 2: Reasoning & Irregularity Tool Execution (WITH tools on Flash-Lite)
@@ -764,9 +766,13 @@ Instructions:
 
         actualReasoningModel = usedReasoningModel;
         auditSummary = reasoningResponse.text || '';
-        const reasoningUsage = reasoningResponse.usage || {};
+        reasoningUsage = extractUsageTokens(reasoningResponse);
         totalCost += calculateCost(reasoningUsage, actualReasoningModel);
       }
+
+      const combinedInputTokens = (transcribeUsage.inputTokens || 0) + (reasoningUsage.inputTokens || 0);
+      const combinedOutputTokens = (transcribeUsage.outputTokens || 0) + (reasoningUsage.outputTokens || 0);
+      const combinedThoughtsTokens = (transcribeUsage.thoughtsTokens || 0) + (reasoningUsage.thoughtsTokens || 0);
 
       await logJob({
         classId,
@@ -777,8 +783,10 @@ Instructions:
         promptText: transcribePrompt,
         mediaPaths: [audioUrl],
         usage: {
-          inputTokens: transcribeUsage.inputTokens ?? transcribeUsage.promptTokenCount ?? 0,
-          outputTokens: transcribeUsage.outputTokens ?? transcribeUsage.candidatesTokenCount ?? 0,
+          inputTokens: combinedInputTokens,
+          outputTokens: combinedOutputTokens,
+          thoughtsTokens: combinedThoughtsTokens,
+          totalTokens: combinedInputTokens + combinedOutputTokens + combinedThoughtsTokens,
         },
         cost: totalCost,
         modelUsed: actualTranscribeModel && actualReasoningModel

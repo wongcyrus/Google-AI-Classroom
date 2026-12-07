@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { calculateCost, estimateCost, MODEL_PRICING } from './cost.js';
+import { calculateCost, estimateCost, extractUsageTokens, MODEL_PRICING } from './cost.js';
 
 describe('calculateCost', () => {
   it('should return 0 when usageMetadata is missing or null', () => {
@@ -9,11 +9,35 @@ describe('calculateCost', () => {
 
   it('should correctly compute exact USD cost for default gemini-3.5-flash-lite', () => {
     const usage = {
-      promptTokenCount: 1000000, // 1M tokens @ $0.30
-      candidatesTokenCount: 1000000, // 1M tokens @ $2.50
+      promptTokenCount: 1000000, // 1M tokens @ $0.15
+      candidatesTokenCount: 1000000, // 1M tokens @ $1.25
     };
     const cost = calculateCost(usage, 'gemini-3.5-flash-lite');
-    expect(cost).toBeCloseTo(2.80, 4);
+    expect(cost).toBeCloseTo(1.40, 4);
+  });
+
+  it('should include thoughtsTokenCount / thoughtsTokens at output rate', () => {
+    const usage = {
+      inputTokens: 1000000, // 1M @ $0.75 = $0.75
+      outputTokens: 500000, // 0.5M @ $3.75 = $1.875
+      thoughtsTokens: 500000, // 0.5M @ $3.75 = $1.875
+    };
+    const cost = calculateCost(usage, 'gemini-3.8-flash');
+    expect(cost).toBeCloseTo(4.50, 4);
+
+    const extracted = extractUsageTokens({
+      usageMetadata: {
+        promptTokenCount: 100,
+        candidatesTokenCount: 20,
+        thoughtsTokenCount: 80,
+      },
+    });
+    expect(extracted).toEqual({
+      inputTokens: 100,
+      outputTokens: 20,
+      thoughtsTokens: 80,
+      totalTokens: 200,
+    });
   });
 
   it('should correctly compute exact USD cost for gemini-3.8-flash', () => {
@@ -39,11 +63,11 @@ describe('calculateCost', () => {
       promptTokenCount: 1000,
       candidatesTokenCount: 500,
     };
-    // Input: (1000 / 1M) * 0.30 = 0.00030
-    // Output: (500 / 1M) * 2.50 = 0.00125
-    // Total = 0.00155
+    // Input: (1000 / 1M) * 0.15 = 0.00015
+    // Output: (500 / 1M) * 1.25 = 0.000625
+    // Total = 0.000775
     const cost = calculateCost(usage);
-    expect(cost).toBeCloseTo(0.00155, 6);
+    expect(cost).toBeCloseTo(0.000775, 6);
   });
 
   it('should correctly handle Genkit format (inputTokens / outputTokens)', () => {
@@ -52,25 +76,25 @@ describe('calculateCost', () => {
       outputTokens: 1000000,
     };
     const cost = calculateCost(usage, 'gemini-3.5-flash-lite');
-    expect(cost).toBeCloseTo(2.80, 4);
+    expect(cost).toBeCloseTo(1.40, 4);
   });
 
   it('should correctly compute audio transcription cost for gemini-3.5-transcribe', () => {
     const usage = {
-      inputTokens: 2000000, // 2M @ $0.50 = $1.00
-      outputTokens: 1000000, // 1M @ $2.50 = $2.50
+      inputTokens: 2000000, // 2M @ $2.00 = $4.00
+      outputTokens: 1000000, // 1M @ $12.00 = $12.00
     };
     const cost = calculateCost(usage, 'gemini-3.5-transcribe');
-    expect(cost).toBeCloseTo(3.50, 4);
+    expect(cost).toBeCloseTo(16.00, 4);
   });
 
   it('should correctly compute audio transcription cost for gemini-3.5-transcribe-live', () => {
     const usage = {
-      inputTokens: 1000000, // 1M @ $0.60 = $0.60
-      outputTokens: 1000000, // 1M @ $3.00 = $3.00
+      inputTokens: 1000000, // 1M @ $3.50 = $3.50
+      outputTokens: 1000000, // 1M @ $21.00 = $21.00
     };
     const cost = calculateCost(usage, 'gemini-3.5-transcribe-live');
-    expect(cost).toBeCloseTo(3.60, 4);
+    expect(cost).toBeCloseTo(24.50, 4);
   });
 
   it('should safely handle negative or malformed token counts', () => {
@@ -87,8 +111,8 @@ describe('estimateCost', () => {
   it('should estimate cost for text prompt with specified model', () => {
     const prompt = 'a'.repeat(400); // 400 chars / 4 = 100 tokens
     const costLite = estimateCost(prompt, [], 'gemini-3.5-flash-lite');
-    // (100 / 1M) * 0.30 = 0.000030
-    expect(costLite).toBeCloseTo(0.000030, 7);
+    // (100 / 1M) * 0.15 = 0.000015
+    expect(costLite).toBeCloseTo(0.000015, 7);
 
     const costFlash = estimateCost(prompt, [], 'gemini-3.8-flash');
     // (100 / 1M) * 0.75 = 0.000075
@@ -114,16 +138,16 @@ describe('dynamic pricing cache and getModelPricing', () => {
     expect(getModelPricing('non-existent')).toEqual(MODEL_PRICING['gemini-3.5-flash-lite']);
   });
 
-  it('correctly resolves rates for live, 3.7, and composite model pipelines', async () => {
+  it('correctly resolves rates for Gemini 4, transcribe, and composite model pipelines', async () => {
     const { getModelPricing } = await import('./cost.js');
-    expect(getModelPricing('gemini-3.1-flash-live-preview')).toEqual({ input: 0.60, output: 2.50 });
-    expect(getModelPricing('gemini-3.7-flash')).toEqual({ input: 0.75, output: 3.75 });
-    expect(getModelPricing('gemini-3.7-pro')).toEqual({ input: 3.00, output: 15.00 });
+    expect(getModelPricing('gemini-4-hydrogen')).toEqual({ input: 1.50, output: 7.50 });
+    expect(getModelPricing('gemini-4-neon')).toEqual({ input: 3.00, output: 15.00 });
+    expect(getModelPricing('gemini-4-carbon')).toEqual({ input: 4.00, output: 20.00 });
 
-    // Composite model test: (0.50 + 0.30)/2 = 0.40 input, (2.50 + 2.50)/2 = 2.50 output
-    const compositeRate = getModelPricing('gemini-3.5-transcribe-preview + gemini-3.5-flash-lite');
-    expect(compositeRate.input).toBeCloseTo(0.40, 2);
-    expect(compositeRate.output).toBeCloseTo(2.50, 2);
+    // Composite model test: (2.00 + 0.15)/2 = 1.075 input, (12.00 + 1.25)/2 = 6.625 output
+    const compositeRate = getModelPricing('gemini-3.5-transcribe + gemini-3.5-flash-lite');
+    expect(compositeRate.input).toBeCloseTo(1.075, 3);
+    expect(compositeRate.output).toBeCloseTo(6.625, 3);
   });
 
   it('syncs dynamic pricing from Firestore system_config/pricing', async () => {
