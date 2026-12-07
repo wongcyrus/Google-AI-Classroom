@@ -66,19 +66,37 @@ export async function generateWithResilience(
           ...(generateConfig?.topK !== undefined ? { topK: generateConfig.topK } : {}),
           ...explicitConfig,
         };
+        const isTranscribeOrNonThinkingModel =
+          typeof modelName === 'string' &&
+          (modelName.includes('transcribe') || modelName.includes('-tts') || modelName.includes('-image'));
+        const isGemini4 = typeof modelName === 'string' && modelName.startsWith('gemini-4');
+
         const configWithSafety = {
           ...baseConfig,
           safetySettings: baseConfig.safetySettings || DEFAULT_SAFETY_SETTINGS,
-          // Global default: disable thinking (thinkingBudget: 0) to prevent cost inflation & timeout kills
-          thinkingConfig: baseConfig.thinkingConfig !== undefined
-            ? baseConfig.thinkingConfig
-            : { thinkingBudget: 0 },
+          // Global default: disable thinking (thinkingBudget: 0) on Gemini 2.5/3.x Flash models.
+          // Transcribe/TTS/Image models do not support thinkingConfig (Vertex AI returns 400).
+          // Gemini 4 uses thinkingLevel ('LOW'/'MEDIUM'/'HIGH') rather than thinkingBudget.
+          ...(!isTranscribeOrNonThinkingModel && !isGemini4
+            ? {
+                thinkingConfig:
+                  baseConfig.thinkingConfig !== undefined
+                    ? baseConfig.thinkingConfig
+                    : { thinkingBudget: 0 },
+              }
+            : {}),
         };
         let effectiveGenerateConfig = {
           ...generateConfig,
           config: configWithSafety,
         };
-        if (typeof modelName === 'string' && modelName.startsWith('gemini-4')) {
+        if (isTranscribeOrNonThinkingModel) {
+          const { thinkingConfig: _tc, thinkingBudget: _tb, ...restConfig } = configWithSafety;
+          effectiveGenerateConfig = {
+            ...generateConfig,
+            config: restConfig,
+          };
+        } else if (isGemini4) {
           const {
             temperature: _t,
             topP: _p,
@@ -91,7 +109,12 @@ export async function generateWithResilience(
           } = configWithSafety;
           effectiveGenerateConfig = {
             ...generateConfig,
-            config: restConfig,
+            config: {
+              ...restConfig,
+              thinkingConfig: _tc?.thinkingLevel
+                ? { thinkingLevel: _tc.thinkingLevel }
+                : { thinkingLevel: 'LOW' },
+            },
           };
         }
         const response = await ai.generate({

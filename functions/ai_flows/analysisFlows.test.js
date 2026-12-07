@@ -183,10 +183,31 @@ describe('generateWithResilience and Flow Tools', () => {
       expect(generateSpy).toHaveBeenCalledWith(
         expect.objectContaining({
           prompt: 'complex reasoning task',
-          config: expect.objectContaining({ maxOutputTokens: 32768 }),
+          config: expect.objectContaining({
+            maxOutputTokens: 32768,
+            thinkingConfig: { thinkingLevel: 'LOW' },
+          }),
         })
       );
 
+      generateSpy.mockRestore();
+    });
+
+    it('omits thinkingConfig for gemini-3.5-transcribe models', async () => {
+      const { ai } = await import('./ai.js');
+      const { generateWithResilience } = await import('./analysisFlows.js');
+
+      const mockResponse = { text: 'transcript', usage: { inputTokens: 100, outputTokens: 20 } };
+      const generateSpy = vi.spyOn(ai, 'generate').mockResolvedValueOnce(mockResponse);
+
+      const result = await generateWithResilience(
+        { prompt: 'transcribe audio' },
+        'gemini-3.5-transcribe'
+      );
+
+      expect(result.modelUsed).toBe('gemini-3.5-transcribe');
+      const callArg = generateSpy.mock.calls[0][0];
+      expect(callArg.config.thinkingConfig).toBeUndefined();
       generateSpy.mockRestore();
     });
   });
