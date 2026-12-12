@@ -5,6 +5,7 @@ import VideoAnalysisJobs from './VideoAnalysisJobs';
 
 vi.mock('../firebase-config', () => ({
   db: {},
+  auth: { currentUser: null },
   functions: {},
 }));
 
@@ -373,8 +374,29 @@ describe('VideoAnalysisJobs Component Full Suite', () => {
     });
 
     await waitFor(() => {
-      expect(mockAddDoc).toHaveBeenCalled();
-      expect(mockSetDoc).toHaveBeenCalled();
+      expect(mockAddDoc).toHaveBeenCalledWith(
+        undefined,
+        expect.objectContaining({
+          name: 'Lab Tasks - CLASS_101',
+          promptText: expect.stringContaining('# Lab 2: AWS & Azure Cloud'),
+          category: 'videos',
+          applyTo: ['Per Video'],
+          accessLevel: 'private',
+          sharedWith: [],
+          owner: 'teacher_123',
+          ownerEmail: 'teacher@school.edu',
+          isSystem: false,
+          classId: 'CLASS_101',
+        })
+      );
+      expect(mockSetDoc).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          classId: 'CLASS_101',
+          requester: 'teacher_123',
+          prompt: expect.stringContaining('# Lab 2: AWS & Azure Cloud'),
+        })
+      );
       expect(window.alert).toHaveBeenCalledWith(expect.stringContaining('Successfully launched'));
     });
   });

@@ -115,6 +115,7 @@ async function runSecurityRulesSuite() {
   const timestamp = Date.now();
   const classA = `SEC-CLASS-A-${timestamp}`;
   const classB = `SEC-CLASS-B-${timestamp}`;
+  const nonExistentClassId = `SEC-NEW-CLASS-${timestamp}`;
   const student1Uid = `sec-student-1-${timestamp}`;
   const student2Uid = `sec-student-2-${timestamp}`;
   const teacherUid = `sec-teacher-${timestamp}`;
@@ -222,6 +223,10 @@ async function runSecurityRulesSuite() {
       'Unauthenticated user cannot read classes'
     );
     await expectPermissionDenied(
+      getDoc(doc(clientDb, 'classes', nonExistentClassId)),
+      'Unauthenticated user cannot probe non-existent classes'
+    );
+    await expectPermissionDenied(
       getDoc(doc(clientDb, 'screenshots', shotDocId)),
       'Unauthenticated user cannot read screenshots'
     );
@@ -282,6 +287,10 @@ async function runSecurityRulesSuite() {
     await expectPermissionDenied(
       getDoc(doc(clientDb, 'classes', classB)),
       'Student 1 CANNOT read non-enrolled Class B'
+    );
+    await expectPermissionDenied(
+      getDoc(doc(clientDb, 'classes', nonExistentClassId)),
+      'Student 1 CANNOT probe non-existent classes'
     );
 
     // Tampering & self-escalation prevention
@@ -598,6 +607,18 @@ async function runSecurityRulesSuite() {
     await expectAllowed(
       getDoc(doc(clientDb, 'classes', classB)),
       'Teacher can read Class B'
+    );
+    await expectAllowed(
+      getDoc(doc(clientDb, 'classes', nonExistentClassId)),
+      'Teacher can check non-existent class ID before creation'
+    );
+    await expectAllowed(
+      setDoc(doc(clientDb, 'classes', nonExistentClassId), {
+        name: 'Teacher Created Class',
+        teacherEmails: [teacherEmail],
+        studentEmails: [],
+      }),
+      'Teacher can create a new class document'
     );
     await expectAllowed(
       getDoc(doc(clientDb, 'screenshots', shotDocId)),
@@ -1072,6 +1093,7 @@ async function runSecurityRulesSuite() {
     await adminDb.collection('classes').doc(classA).collection('bingoRecords').doc(bingoAllId).delete().catch(() => {});
     await adminDb.collection('classes').doc(classA).delete();
     await adminDb.collection('classes').doc(classB).delete();
+    await adminDb.collection('classes').doc(nonExistentClassId).delete().catch(() => {});
     await adminDb.collection('studentProfiles').doc(student1Uid).delete();
     await adminDb.collection('studentProfiles').doc(student2Uid).delete();
     await adminDb.collection('screenshots').doc(shotDocId).delete();

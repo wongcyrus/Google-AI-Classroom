@@ -330,6 +330,49 @@ describe('ClassManagement Full Component Test Suite', () => {
     });
   });
 
+  it('recovers from saving state and displays error if getDoc fails during class creation', async () => {
+    const permError = Object.assign(new Error('Missing or insufficient permissions.'), {
+      code: 'permission-denied',
+    });
+    mockGetDoc.mockRejectedValueOnce(permError);
+
+    render(<ClassManagement user={{ uid: 't1', email: 'teacher@school.edu' }} />);
+
+    const classIdInput = screen.getByPlaceholderText(/e\.g\. it114115-2026-s1/i);
+    fireEvent.change(classIdInput, { target: { value: 'class_conflict_2026' } });
+
+    const dateInputs = document.querySelectorAll('input[type="date"]');
+    if (dateInputs.length >= 2) {
+      fireEvent.change(dateInputs[0], { target: { value: '2026-09-01' } });
+      fireEvent.change(dateInputs[1], { target: { value: '2026-12-31' } });
+    }
+
+    const selects = screen.getAllByRole('combobox');
+    const startTimeSelect = selects.find(s => s.querySelector('option[value="09:00"]'));
+    if (startTimeSelect) {
+      fireEvent.change(startTimeSelect, { target: { value: '09:00' } });
+    }
+
+    const dayCheckbox = screen.getByLabelText(/^Mon$/i);
+    fireEvent.click(dayCheckbox);
+
+    const addScheduleBtn = screen.getByRole('button', { name: /Add Schedule/i });
+    fireEvent.click(addScheduleBtn);
+
+    const createBtn = screen.getByRole('button', { name: /Create Class/i });
+    await act(async () => {
+      fireEvent.click(createBtn);
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText(/Cannot create class "class_conflict_2026"/i)).toBeInTheDocument();
+    });
+
+    expect(mockSetDoc).not.toHaveBeenCalled();
+    const recoveredBtn = screen.getByRole('button', { name: /Create Class/i });
+    expect(recoveredBtn).not.toBeDisabled();
+  });
+
   it('handles class deletion with confirmation', async () => {
     render(<ClassManagement user={{ uid: 't1', email: 'teacher@school.edu' }} embeddedClassId="CLASS_101" />);
 

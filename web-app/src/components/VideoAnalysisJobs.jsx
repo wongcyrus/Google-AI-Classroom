@@ -11,7 +11,7 @@ const getOnSnapshot = () => {
 };
 import { httpsCallable } from 'firebase/functions';
 import { getStorage, ref, getDownloadURL } from 'firebase/storage';
-import { db, functions } from '../firebase-config';
+import { db, auth, functions } from '../firebase-config';
 import './SharedViews.css';
 
 import usePaginatedQuery from '../hooks/useCollectionQuery';
@@ -663,7 +663,7 @@ const VideoAnalysisJobs = ({ classId, startTime, endTime, filterField, user }) =
 
       const { generatedPrompt, promptName, summaryCount } = response.data;
       setGeneratedPromptText(generatedPrompt || '');
-      setTaskPromptName(promptName || `Lab Tasks - ${selectedAnalysisJob.classId}`);
+      setTaskPromptName(promptName || `Lab Tasks - ${selectedAnalysisJob.classId || classId || 'Class'}`);
       setPromptSummaryCount(summaryCount || studentSummaries.length);
 
       setTimeout(() => {
@@ -726,19 +726,33 @@ const VideoAnalysisJobs = ({ classId, startTime, endTime, filterField, user }) =
       return;
     }
 
+    const effectiveClassId = selectedAnalysisJob?.classId || classId || '';
+    const currentUid = auth?.currentUser?.uid || user?.uid || '';
+    const currentEmail = auth?.currentUser?.email || user?.email || '';
+    const requesterUid = currentUid || selectedAnalysisJob?.requester || '';
+
     setIsLaunchingJob(true);
     try {
       if (saveToLibrary && taskPromptName.trim()) {
+        if (!currentUid) {
+          alert('You must be logged in to save a reusable prompt template.');
+          setIsLaunchingJob(false);
+          return;
+        }
+        const promptName = taskPromptName.trim();
         const promptPayload = sanitizeForFirestore({
-          title: taskPromptName.trim(),
-          text: generatedPromptText,
-          description: `Auto-synthesized from analysis job ${selectedAnalysisJob.id}`,
-          classId: selectedAnalysisJob.classId || '',
-          type: 'lab_task',
+          name: promptName,
+          promptText: generatedPromptText,
+          category: 'videos',
+          applyTo: ['Per Video'],
+          accessLevel: 'private',
+          sharedWith: [],
+          owner: currentUid,
+          ownerEmail: currentEmail,
           isSystem: false,
-          createdBy: user?.uid || selectedAnalysisJob.requester || '',
-          creatorEmail: user?.email || '',
-          updatedAt: serverTimestamp(),
+          description: `Auto-synthesized from analysis job ${selectedAnalysisJob.id}`,
+          classId: effectiveClassId,
+          lastUpdated: serverTimestamp(),
           createdAt: serverTimestamp(),
         });
         await addDoc(collection(db, 'prompts'), promptPayload);
@@ -753,7 +767,7 @@ const VideoAnalysisJobs = ({ classId, startTime, endTime, filterField, user }) =
               ...v,
               videoPath: path,
               path: path,
-              classId: v.classId || selectedAnalysisJob.classId || '',
+              classId: v.classId || effectiveClassId || '',
               studentUid: v.studentUid || '',
               studentEmail: v.studentEmail || '',
               startTime: v.startTime || null,
@@ -766,7 +780,7 @@ const VideoAnalysisJobs = ({ classId, startTime, endTime, filterField, user }) =
             return {
               videoPath: path,
               path: path,
-              classId: j.classId || selectedAnalysisJob.classId || '',
+              classId: j.classId || effectiveClassId || '',
               studentUid: j.studentUid || '',
               studentEmail: j.studentEmail || '',
               startTime: j.startTime || null,
@@ -774,11 +788,11 @@ const VideoAnalysisJobs = ({ classId, startTime, endTime, filterField, user }) =
           }).filter(v => v.videoPath);
         }
       } else {
-        if (selectedAnalysisJob.startTime && selectedAnalysisJob.endTime) {
+        if (effectiveClassId && selectedAnalysisJob.startTime && selectedAnalysisJob.endTime) {
           const videoRef = collection(db, 'videoJobs');
           const vQuery = query(
             videoRef,
-            where('classId', '==', selectedAnalysisJob.classId),
+            where('classId', '==', effectiveClassId),
             where('startTime', '>=', selectedAnalysisJob.startTime),
             where('startTime', '<=', selectedAnalysisJob.endTime)
           );
@@ -789,7 +803,7 @@ const VideoAnalysisJobs = ({ classId, startTime, endTime, filterField, user }) =
             return {
               videoPath: path,
               path: path,
-              classId: v.classId || selectedAnalysisJob.classId || '',
+              classId: v.classId || effectiveClassId || '',
               studentUid: v.studentUid || '',
               studentEmail: v.studentEmail || '',
               startTime: v.startTime || null,
@@ -817,8 +831,8 @@ const VideoAnalysisJobs = ({ classId, startTime, endTime, filterField, user }) =
       const effectiveFilterField = filterField || selectedAnalysisJob.filterField || 'startTime';
       const rawJobPayload = {
         jobId: newJobRef.id,
-        classId: selectedAnalysisJob.classId || '',
-        requester: user?.uid || selectedAnalysisJob.requester || '',
+        classId: effectiveClassId,
+        requester: requesterUid,
         videos: targetVideos.map(v => sanitizeForFirestore(v)),
         totalVideos: targetVideos.length,
         processedCount: 0,

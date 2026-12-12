@@ -1498,45 +1498,45 @@ const ClassManagement = ({ user, embeddedClassId }) => {
     setSuccessMessage('');
     setSaving(true);
 
-    const classRef = doc(db, 'classes', targetClassId);
-    const classSnap = await getDoc(classRef);
-    const studentEmailList = [...new Set(
-      studentEmails
-        .split(/[\n,]+/)
-        .map((email) => email.trim().toLowerCase())
-        .filter(Boolean)
-    )];
-    
-    const teacherEmailList = teacherEmails
-      .replace(/\n/g, ' ')
-      .split(/[, ]+/)
-      .map((email) => email.trim().toLowerCase())
-      .filter(Boolean);
-
-    const storageQuotaBytes = parseInt(storageLimit) * 1024 * 1024 * 1024;
-    const parsedAiBudget = parseFloat(aiBudget);
-    const aiQuotaNum = !isNaN(parsedAiBudget) && parsedAiBudget > 0 ? parsedAiBudget : 25;
-    const retentionDaysNum = parseInt(retentionDays, 10) > 0 ? parseInt(retentionDays, 10) : 30;
-    const videoRetentionDaysNum = parseInt(videoRetentionDays, 10) > 0 ? parseInt(videoRetentionDays, 10) : 90;
-    const ipList = ipRestrictions.split('\n').map(ip => ip.trim()).filter(Boolean);
-
-    // Cross-class student profile propagation: merge with directory profiles for all enrolled students
-    const resolvedStudentProfiles = { ...studentProfiles };
-    studentEmailList.forEach((email) => {
-      const explicit = resolvedStudentProfiles[email] || {};
-      const fromDir = studentDirectory[email] || {};
-      if (fromDir.studentName || fromDir.nickname || fromDir.programme || fromDir.studentClass) {
-        resolvedStudentProfiles[email] = {
-          studentName: explicit.studentName || fromDir.studentName || '',
-          nickname: explicit.nickname || fromDir.nickname || '',
-          programme: explicit.programme || fromDir.programme || '',
-          studentClass: explicit.studentClass || fromDir.studentClass || '',
-          updatedAt: explicit.updatedAt || fromDir.updatedAt || new Date().toISOString(),
-        };
-      }
-    });
-
     try {
+      const classRef = doc(db, 'classes', targetClassId);
+      const classSnap = await getDoc(classRef);
+      const studentEmailList = [...new Set(
+        studentEmails
+          .split(/[\n,]+/)
+          .map((email) => email.trim().toLowerCase())
+          .filter(Boolean)
+      )];
+      
+      const teacherEmailList = teacherEmails
+        .replace(/\n/g, ' ')
+        .split(/[, ]+/)
+        .map((email) => email.trim().toLowerCase())
+        .filter(Boolean);
+
+      const storageQuotaBytes = (parseInt(storageLimit, 10) || 5) * 1024 * 1024 * 1024;
+      const parsedAiBudget = parseFloat(aiBudget);
+      const aiQuotaNum = !isNaN(parsedAiBudget) && parsedAiBudget > 0 ? parsedAiBudget : 25;
+      const retentionDaysNum = parseInt(retentionDays, 10) > 0 ? parseInt(retentionDays, 10) : 30;
+      const videoRetentionDaysNum = parseInt(videoRetentionDays, 10) > 0 ? parseInt(videoRetentionDays, 10) : 90;
+      const ipList = ipRestrictions.split('\n').map(ip => ip.trim()).filter(Boolean);
+
+      // Cross-class student profile propagation: merge with directory profiles for all enrolled students
+      const resolvedStudentProfiles = { ...studentProfiles };
+      studentEmailList.forEach((email) => {
+        const explicit = resolvedStudentProfiles[email] || {};
+        const fromDir = studentDirectory[email] || {};
+        if (fromDir.studentName || fromDir.nickname || fromDir.programme || fromDir.studentClass) {
+          resolvedStudentProfiles[email] = {
+            studentName: explicit.studentName || fromDir.studentName || '',
+            nickname: explicit.nickname || fromDir.nickname || '',
+            programme: explicit.programme || fromDir.programme || '',
+            studentClass: explicit.studentClass || fromDir.studentClass || '',
+            updatedAt: explicit.updatedAt || fromDir.updatedAt || new Date().toISOString(),
+          };
+        }
+      });
+
       const payload = {
         targetClassId,
         classRef,
@@ -1696,7 +1696,13 @@ const ClassManagement = ({ user, embeddedClassId }) => {
       }
     } catch (err) {
       console.error('Error updating or creating class:', err);
-      setError(err.message || 'Failed to save class.');
+      if (!activeClassId && err?.code === 'permission-denied') {
+        setError(
+          `Cannot create class "${targetClassId}": a class with this ID may already exist under another teacher, or you do not have permission to create it.`
+        );
+      } else {
+        setError(err.message || 'Failed to save class.');
+      }
     } finally {
       setSaving(false);
     }

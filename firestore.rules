@@ -133,7 +133,8 @@ service cloud.firestore {
     }
 
     match /classes/{classId} {
-      allow get: if isTeacherInClassData(resource.data);
+      allow get: if (isTeacher() && resource == null) ||
+                    (resource != null && isTeacherInClassData(resource.data));
       allow list: if isAdmin() ||
         (isTeacher() && 'teacherEmails' in resource.data && resource.data.teacherEmails is list &&
           (request.auth.token.get('email', '') in resource.data.teacherEmails ||
