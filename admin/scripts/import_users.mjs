@@ -4,20 +4,19 @@
  * CLI Tool: Batch Import Users to Firebase Auth & Firestore
  * 
  * Usage Examples:
- *   # 1. Import from CSV file (with columns: email, role, displayName, password, classId):
+ *   # 1. Import from CSV file (with columns: email, role, displayName, classId):
  *   node admin/scripts/import_users.mjs --file=./students.csv
  * 
  *   # 2. Batch import student list into a specific class:
  *   node admin/scripts/import_users.mjs --emails="s1@stu.vtc.edu.hk,s2@stu.vtc.edu.hk" --role=student --classId=IT114115-Demo
  * 
- *   # 3. Create teacher accounts with custom default password:
- *   node admin/scripts/import_users.mjs --file=./teachers.csv --role=teacher --password="SecurePass2026!"
+ *   # 3. Create passwordless teacher accounts from CSV:
+ *   node admin/scripts/import_users.mjs --file=./teachers.csv --role=teacher
  */
 
 import { initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore, FieldValue } from 'firebase-admin/firestore';
-import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 
@@ -68,18 +67,14 @@ function parseCSV(content) {
     const nickname = row.nickname || row.nick || row['nick name'] || row.preferredname || row['preferred name'] || '';
     const programme = row.programme || row.program || row.major || '';
     const studentClass = row.studentclass || row.cohort || row.classname || row.class_name || '';
-    const password = row.password || '';
     const classId = row.classid || row.class || row['class id'] || '';
 
     if (email && email.includes('@')) {
-      rows.push({ email: email.toLowerCase(), role, displayName, nickname, programme, studentClass, password, classId });
+      rows.push({ email: email.toLowerCase(), role, displayName, nickname, programme, studentClass, classId });
     }
   }
   return rows;
 }
-
-const explicitDemoPassword = (process.env.DEMO_PASSWORD || '').trim();
-const generateStrongPassword = () => `${crypto.randomBytes(18).toString('base64url')}!9Aa`;
 
 async function importSingleUser({
   email,
@@ -88,11 +83,9 @@ async function importSingleUser({
   nickname = '',
   programme = '',
   studentClass = '',
-  password = '',
   classId = ''
 }) {
   const finalRole = (role || 'student').toLowerCase();
-  const finalPassword = password || explicitDemoPassword || generateStrongPassword();
   const finalName = displayName || (nickname ? `${nickname} (${email.split('@')[0]})` : email.split('@')[0]);
 
   let userRecord;
@@ -110,7 +103,6 @@ async function importSingleUser({
     if (err.code === 'auth/user-not-found') {
       userRecord = await auth.createUser({
         email,
-        password: finalPassword,
         displayName: finalName,
         emailVerified: true
       });
@@ -225,28 +217,25 @@ async function main() {
     // Apply CLI overrides if specified
     if (args.role) userList.forEach(u => { if (!u.role) u.role = args.role; });
     if (args.classId) userList.forEach(u => { if (!u.classId) u.classId = args.classId; });
-    if (args.password) userList.forEach(u => { if (!u.password) u.password = args.password; });
   } else if (args.emails) {
     const defaultRole = args.role || 'student';
     const defaultClass = args.classId || '';
-    const defaultPass = args.password || defaultPasswordEnv;
 
     const rawEmails = args.emails.split(/[\n,;]+/).map(e => e.trim().toLowerCase()).filter(Boolean);
     userList = rawEmails.map(email => ({
       email,
       role: defaultRole,
       displayName: email.split('@')[0],
-      password: defaultPass,
       classId: defaultClass
     }));
   } else {
     console.log(`Usage:
-  node admin/scripts/import_users.mjs --file=<path_to_csv> [--role=student|teacher] [--classId=<classId>] [--password=<pass>]
+  node admin/scripts/import_users.mjs --file=<path_to_csv> [--role=student|teacher] [--classId=<classId>]
   node admin/scripts/import_users.mjs --emails="email1,email2" [--role=student|teacher] [--classId=<classId>]
 
-CSV Format Expected:
-  email,role,displayName,password,classId
-  student1@stu.vtc.edu.hk,student,Alice,Password123!,IT114115-Demo
+CSV Format Expected (passwordless accounts; users use Google Sign-In or Forgot Password):
+  email,role,displayName,classId
+  student1@stu.vtc.edu.hk,student,Alice,IT114115-Demo
 `);
     process.exit(0);
   }

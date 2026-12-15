@@ -1,7 +1,6 @@
 import { initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore, FieldValue } from 'firebase-admin/firestore';
-import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -22,19 +21,12 @@ const app = initializeApp({ projectId }, `seed-app-${Date.now()}`);
 const auth = getAuth(app);
 const db = getFirestore(app);
 
-const explicitDemoPassword = (process.env.DEMO_PASSWORD || '').trim();
 const allowProdSeed = process.argv.includes('--allow-prod-seed');
-
-function generateStrongPassword() {
-  return `${crypto.randomBytes(18).toString('base64url')}!9Aa`;
-}
 
 async function getOrCreateUser(
   email,
   role,
   displayName,
-  defaultPassword = explicitDemoPassword || generateStrongPassword(),
-  forcePasswordUpdate = false,
   preserveExistingProfile = false
 ) {
   try {
@@ -46,9 +38,6 @@ async function getOrCreateUser(
     }
     if (displayName && (!preserveExistingProfile || !existing.displayName) && existing.displayName !== displayName) {
       updatePayload.displayName = displayName;
-    }
-    if (forcePasswordUpdate && defaultPassword) {
-      updatePayload.password = defaultPassword;
     }
 
     if (!hasExpectedRole || Object.keys(updatePayload).length > 0) {
@@ -63,10 +52,9 @@ async function getOrCreateUser(
     return existing;
   } catch (err) {
     if (err.code === 'auth/user-not-found') {
-      console.log(`✨ Creating user ${email} (${role})...`);
+      console.log(`✨ Creating passwordless user ${email} (${role})...`);
       const created = await auth.createUser({
         email,
-        password: defaultPassword,
         emailVerified: true,
         displayName
       });
@@ -189,14 +177,7 @@ async function main() {
     console.error(`🚨 SAFETY ABORT: Refusing to seed demo accounts into non-dev project "${projectId}" without --allow-prod-seed.`);
     process.exit(1);
   }
-  if (explicitDemoPassword && explicitDemoPassword.length < 12) {
-    console.error('🚨 SAFETY ABORT: DEMO_PASSWORD must be at least 12 characters long.');
-    process.exit(1);
-  }
-  if (!explicitDemoPassword) {
-    console.log('🔐 No DEMO_PASSWORD set; generating unique random passwords for newly created accounts.');
-  }
-  const shouldSyncDemoPasswords = Boolean(explicitDemoPassword && isDevOrTest);
+  console.log('🔐 Provisioning passwordless accounts (use Google Sign-In or Forgot Password to set a personal password).');
   const demoTeachers = [
     { email: 'teacher1@vtc.edu.hk', displayName: 'Teacher 1 (Lead Instructor)' },
     { email: 'teacher2@vtc.edu.hk', displayName: 'Teacher 2 (Co-Instructor)' },
@@ -258,8 +239,6 @@ async function main() {
       t.email,
       'teacher',
       t.displayName || t.email.split('@')[0],
-      t.password || defaultPasswordEnv,
-      shouldSyncDemoPasswords,
       !isDevOrTest
     );
     teacherMap[tUser.uid] = t.email;
@@ -274,8 +253,6 @@ async function main() {
       s.email,
       'student',
       displayName,
-      defaultPasswordEnv,
-      shouldSyncDemoPasswords,
       !isDevOrTest
     );
     studentMap[sUser.uid] = s.email;
@@ -385,7 +362,7 @@ async function main() {
   for (const s of demoStudents) {
     console.log(`   • ${s.email} | Nickname: "${s.nickname}" | Name: "${s.studentName}" | Cohort: ${s.studentClass}`);
   }
-  console.log(`🔑 Default Password: ${defaultPasswordEnv}`);
+  console.log(`🔐 Auth Mode: Passwordless (no default password; use Google Sign-In or Forgot Password).`);
   console.log(`==========================================================\n`);
 }
 

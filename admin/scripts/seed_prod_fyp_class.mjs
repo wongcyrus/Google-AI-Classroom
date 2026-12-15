@@ -1,6 +1,5 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import crypto from 'node:crypto';
 import { initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore, FieldValue } from 'firebase-admin/firestore';
@@ -389,12 +388,9 @@ async function getOrCreateUserPreservingPassword(email, role, displayName) {
     return existing;
   } catch (err) {
     if (err.code === 'auth/user-not-found') {
-      const defaultPassword =
-        process.env.DEFAULT_STUDENT_PASSWORD || `${crypto.randomBytes(18).toString('base64url')}!9Aa`;
-      console.log(`✨ Creating new Auth user: ${email} (${role}) — ${displayName}`);
+      console.log(`✨ Creating new passwordless Auth user: ${email} (${role}) — ${displayName}`);
       const created = await auth.createUser({
         email,
-        password: defaultPassword,
         emailVerified: true,
         displayName,
       });

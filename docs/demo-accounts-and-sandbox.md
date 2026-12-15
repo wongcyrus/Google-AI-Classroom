@@ -58,24 +58,24 @@ student5@stu.vtc.edu.hk  (Lok | Au Yeung Tsz Lok 歐陽梓樂 | IT114115/1B)
 * **Role**: Enrolled Students (`student` custom claim, `studentProfiles` document, `studentDirectory` entry).
 * **Permissions**: Pre-flight readiness wizard, dual-channel screen & webcam streaming, interactive Bingo challenges, and self-service learning records portal.
 
-### 🔑 Demo Account Password Configuration
+### 🔑 Demo Account Authentication (No Default Passwords)
 
-Demo account passwords are set during environment seeding and can be customized via the `DEMO_PASSWORD` environment variable in your `.env` (configured in [`admin/scripts/seed_initial_data.mjs`](../admin/scripts/seed_initial_data.mjs)). For security best practices and compliance, shared default passwords are not openly published in public documentation.
+Seeded accounts are provisioned **without any default or shared password** in [`admin/scripts/seed_initial_data.mjs`](../admin/scripts/seed_initial_data.mjs). Users authenticate via **Google Sign-In**, passwordless passkey/QR flows, or set a personal password via **Forgot Password** reset links.
 
 ---
 
 ### 📑 Complete Sandbox Accounts Directory
 
-| Role | Email Address | Display Name / Nickname | Programme / Cohort | Password Configuration | Enrolled Class | Status |
+| Role | Email Address | Display Name / Nickname | Programme / Cohort | Authentication | Enrolled Class | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **👨‍🏫 Lead Teacher** | `teacher1@vtc.edu.hk` | Teacher 1 (Lead Instructor) | Dept. of Information Technology | Set via seeding (`DEMO_PASSWORD`) | `IT114115-Demo` | ✅ Verified |
-| **👨‍🏫 Co-Teacher** | `teacher2@vtc.edu.hk` | Teacher 2 (Co-Instructor) | Dept. of Information Technology | Set via seeding (`DEMO_PASSWORD`) | `IT114115-Demo` | ✅ Verified |
+| **👨‍🏫 Lead Teacher** | `teacher1@vtc.edu.hk` | Teacher 1 (Lead Instructor) | Dept. of Information Technology | Passwordless (Google / Reset Link) | `IT114115-Demo` | ✅ Verified |
+| **👨‍🏫 Co-Teacher** | `teacher2@vtc.edu.hk` | Teacher 2 (Co-Instructor) | Dept. of Information Technology | Passwordless (Google / Reset Link) | `IT114115-Demo` | ✅ Verified |
 | **👨‍🏫 Co-Teacher** | `cywong@vtc.edu.hk` | CY Wong | Dept. of Information Technology | *(Personal account)* | `IT114115-Demo` | ✅ Verified |
-| **🧑‍🎓 Student 1** | `student1@stu.vtc.edu.hk` | Chan Tai Man 陳大文 (`David`) | HD in ICT / `IT114115/1A` | Set via seeding (`DEMO_PASSWORD`) | `IT114115-Demo` | ✅ Verified |
-| **🧑‍🎓 Student 2** | `student2@stu.vtc.edu.hk` | Wong Siu Ming 黃小明 (`Sammy`) | HD in ICT / `IT114115/1A` | Set via seeding (`DEMO_PASSWORD`) | `IT114115-Demo` | ✅ Verified |
-| **🧑‍🎓 Student 3** | `student3@stu.vtc.edu.hk` | Lee Ka Yan 李嘉欣 (`Karen`) | HD in ICT / `IT114115/1B` | Set via seeding (`DEMO_PASSWORD`) | `IT114115-Demo` | ✅ Verified |
-| **🧑‍🎓 Student 4** | `student4@stu.vtc.edu.hk` | Cheung Wai Kin 張偉健 (`Ken`) | HD in Software Eng / `IT114115/1B` | Set via seeding (`DEMO_PASSWORD`) | `IT114115-Demo` | ✅ Verified |
-| **🧑‍🎓 Student 5** | `student5@stu.vtc.edu.hk` | Au Yeung Tsz Lok 歐陽梓樂 (`Lok`) | HD in Software Eng / `IT114115/1B` | Set via seeding (`DEMO_PASSWORD`) | `IT114115-Demo` | ✅ Verified |
+| **🧑‍🎓 Student 1** | `student1@stu.vtc.edu.hk` | Chan Tai Man 陳大文 (`David`) | HD in ICT / `IT114115/1A` | Passwordless (Google / Reset Link) | `IT114115-Demo` | ✅ Verified |
+| **🧑‍🎓 Student 2** | `student2@stu.vtc.edu.hk` | Wong Siu Ming 黃小明 (`Sammy`) | HD in ICT / `IT114115/1A` | Passwordless (Google / Reset Link) | `IT114115-Demo` | ✅ Verified |
+| **🧑‍🎓 Student 3** | `student3@stu.vtc.edu.hk` | Lee Ka Yan 李嘉欣 (`Karen`) | HD in ICT / `IT114115/1B` | Passwordless (Google / Reset Link) | `IT114115-Demo` | ✅ Verified |
+| **🧑‍🎓 Student 4** | `student4@stu.vtc.edu.hk` | Cheung Wai Kin 張偉健 (`Ken`) | HD in Software Eng / `IT114115/1B` | Passwordless (Google / Reset Link) | `IT114115-Demo` | ✅ Verified |
+| **🧑‍🎓 Student 5** | `student5@stu.vtc.edu.hk` | Au Yeung Tsz Lok 歐陽梓樂 (`Lok`) | HD in Software Eng / `IT114115/1B` | Passwordless (Google / Reset Link) | `IT114115-Demo` | ✅ Verified |
 
 ---
 

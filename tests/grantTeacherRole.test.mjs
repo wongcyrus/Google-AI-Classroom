@@ -45,13 +45,13 @@ test('grantTeacherRole: creates new user if not found and sets teacher claims & 
 
   const result = await grantTeacherRoleToEmail('new_instructor@school.edu', {
     auth: mockAuth,
-    db: mockDb,
-    defaultPassword: 'TempPassword123'
+    db: mockDb
   });
 
   assert.equal(result.email, 'new_instructor@school.edu');
   assert.equal(result.role, 'teacher');
   assert.equal(createdUser.email, 'new_instructor@school.edu');
+  assert.equal(createdUser.password, undefined);
   assert.deepEqual(customClaims, { uid: 'new_uid_123', claims: { role: 'teacher' } });
   assert.deepEqual(verified, { uid: 'new_uid_123', update: { emailVerified: true } });
   assert.ok(firestoreDocs.has('teacherProfiles/new_uid_123'));

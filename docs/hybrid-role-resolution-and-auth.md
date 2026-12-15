@@ -172,7 +172,7 @@ sequenceDiagram
 
     Admin->>Auth: getUserByEmail(email)
     alt User does not exist
-        Admin->>Auth: createUser(email, password, emailVerified)
+        Admin->>Auth: createUser(email, emailVerified)
     end
     Admin->>Auth: setCustomUserClaims(uid, { role: 'teacher' })
     Admin->>Auth: updateUser(uid, { emailVerified: true })

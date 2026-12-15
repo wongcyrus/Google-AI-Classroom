@@ -4,11 +4,10 @@ const serviceAccount = require('../sp.json');
 
 // --- CONFIGURATION ---
 const MOCK_TEACHERS = [
-  { email: 'cywong@vtc.edu.hk', password: 'password', displayName: 'CY Wong' },
+  { email: 'cywong@vtc.edu.hk', displayName: 'CY Wong' },
 ];
 const MOCK_STUDENTS = Array.from({ length: 10 }, (_, i) => ({
   email: `student${i + 1}@test.com`,
-  password: 'password',
   displayName: `Test Student ${i + 1}`,
 }));
 
@@ -306,7 +305,6 @@ async function createAuthUsers(auth, usersToCreate) {
     try {
       let userRecord = await auth.createUser({
         email: user.email,
-        password: user.password,
         displayName: user.displayName,
       });
       console.log(`Successfully created user: ${userRecord.email}`);

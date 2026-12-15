@@ -1,24 +1,21 @@
 import { initializeApp, getApps } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore } from 'firebase-admin/firestore';
-import crypto from 'crypto';
 
-export async function grantTeacherRoleToEmail(email, { auth, db, defaultPassword } = {}) {
+export async function grantTeacherRoleToEmail(email, { auth, db } = {}) {
   let userRecord;
   try {
     userRecord = await auth.getUserByEmail(email);
     console.log(`ℹ️ Existing user found: ${email} (UID: ${userRecord.uid})`);
   } catch (err) {
     if (err.code === 'auth/user-not-found') {
-      const initialPassword = defaultPassword || `${crypto.randomBytes(18).toString('base64url')}!9Aa`;
-      console.log(`✨ User does not exist. Creating account for: ${email}...`);
+      console.log(`✨ User does not exist. Creating passwordless account for: ${email}...`);
       userRecord = await auth.createUser({
         email,
-        password: initialPassword,
         emailVerified: true,
         displayName: email.split('@')[0]
       });
-      console.log(`✅ Created account for ${email} (UID: ${userRecord.uid})`);
+      console.log(`✅ Created passwordless account for ${email} (UID: ${userRecord.uid})`);
     } else {
       throw err;
     }
@@ -79,7 +76,7 @@ export async function main() {
 
   for (const email of emails) {
     try {
-      await grantTeacherRoleToEmail(email, { auth, db, defaultPassword: process.env.DEMO_PASSWORD });
+      await grantTeacherRoleToEmail(email, { auth, db });
     } catch (error) {
       console.error(`❌ Error provisioning ${email}:`, error.message);
     }
