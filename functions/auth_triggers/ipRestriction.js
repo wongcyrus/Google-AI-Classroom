@@ -53,11 +53,20 @@ function isDuringScheduledTime(schedule) {
   return false; // Not in any scheduled time slot for the current day
 }
 
-export const checkipaddress = beforeUserSignedIn({ region: FUNCTION_REGION, memory: '512MiB', cpu: 1 }, async (event) => {
+export async function handleBeforeUserSignedInLogic(event, customDeps = {}) {
   console.log('--- checkipaddress function triggered (v2) ---');
-  const user = event.data;
-  const ipAddress = event.ipAddress;
+  const currentDb = customDeps.db || db;
+  const user = event?.data || {};
+  const ipAddress = event?.ipAddress;
   console.log(`User: ${user.email}, IP Address: ${ipAddress}`);
+
+  if (user.emailVerified !== true) {
+    console.log(`Blocking sign-in for unverified account: ${user.email || user.uid || 'unknown'}`);
+    throw new HttpsError(
+      'permission-denied',
+      'Please verify your email address before signing in.'
+    );
+  }
 
   if (!user.email || !ipAddress) {
     console.log('Exiting: Missing user email or IP address.');
@@ -69,7 +78,7 @@ export const checkipaddress = beforeUserSignedIn({ region: FUNCTION_REGION, memo
     return;
   }
 
-  const studentProfileRef = db.collection('studentProfiles').doc(user.uid);
+  const studentProfileRef = currentDb.collection('studentProfiles').doc(user.uid);
   const studentProfileSnap = await studentProfileRef.get();
 
   if (!studentProfileSnap.exists || !studentProfileSnap.data().classes || studentProfileSnap.data().classes.length === 0) {
@@ -78,7 +87,7 @@ export const checkipaddress = beforeUserSignedIn({ region: FUNCTION_REGION, memo
   }
 
   const classIds = studentProfileSnap.data().classes;
-  const classPromises = classIds.map(id => db.collection('classes').doc(id).get());
+  const classPromises = classIds.map(id => currentDb.collection('classes').doc(id).get());
   const classSnapshots = await Promise.all(classPromises);
 
   const allDocs = classSnapshots.filter(snap => snap.exists);
@@ -148,4 +157,8 @@ export const checkipaddress = beforeUserSignedIn({ region: FUNCTION_REGION, memo
 
   console.log(`Login allowed for ${user.email} from IP ${ipAddress}.`);
   return;
+}
+
+export const checkipaddress = beforeUserSignedIn({ region: FUNCTION_REGION, memory: '512MiB', cpu: 1 }, async (event) => {
+  return handleBeforeUserSignedInLogic(event);
 });
