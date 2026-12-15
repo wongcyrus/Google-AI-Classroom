@@ -262,7 +262,7 @@ GOOGLE_CLOUD_PROJECT="it114115-dev-2026" node admin/scripts/grantTeacherRole.js 
 ```
 
 ### What the Admin Script Executes Automatically:
-1. **Account Existence Check**: If the email does not exist in Firebase Auth yet, it automatically creates the account with email verified and a default password (`IT114115` or `DEMO_PASSWORD` env variable).
+1. **Account Existence Check**: If the email does not exist in Firebase Auth yet, it automatically creates the account with email verified and a strong cryptographically random initial password (or `DEMO_PASSWORD` env variable if provided). Instructors can then use **Forgot Password** to set their own password.
 2. **Custom Claims Assignment**: Calls `auth.setCustomUserClaims(uid, { role: 'teacher' })`.
 3. **Two-Phase Profile Migration**:
    - If the user had previously signed up as a student, it migrates their profile data from `studentProfiles/${uid}` to `teacherProfiles/${uid}`, preserves enrolled class IDs, sets `migratedFromStudent: true`, and deletes the old `studentProfiles` document.

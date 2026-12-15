@@ -451,19 +451,30 @@ export async function handleBeforeUserCreatedLogic(event, customDeps = {}) {
   const user = event?.data;
   const { uid, email } = user || {};
 
-  if (!email) {
+  if (!email || typeof email !== 'string' || !email.trim()) {
     throw new HttpsError('invalid-argument', 'Email is required to sign up.');
   }
 
+  const cleanEmail = email.trim().toLowerCase();
   const classesRef = currentDb.collection('classes');
 
   // Check if this email was pre-registered as a teacher in any existing class
-  const teacherPreEnrollSnapshot = await classesRef.where('teacherEmails', 'array-contains', email).limit(1).get();
+  const teacherPreEnrollSnapshot = await classesRef.where('teacherEmails', 'array-contains', cleanEmail).limit(1).get();
   const isPreEnrolledTeacher = !teacherPreEnrollSnapshot.empty;
 
-  let derivedRole = isPreEnrolledTeacher ? 'teacher' : currentDeriveRole(email);
+  let derivedRole = isPreEnrolledTeacher ? 'teacher' : currentDeriveRole(cleanEmail);
   if (!derivedRole) {
     throw new HttpsError('invalid-argument', `Please use a valid institutional email address (${currentGetAllowed()}).`);
+  }
+
+  // Zero-trust signup guard: never grant elevated 'teacher' privileges via open self-signup
+  // unless the instructor was explicitly pre-enrolled in a class (or created via Admin SDK).
+  if (derivedRole === 'teacher' && !isPreEnrolledTeacher) {
+    logger.warn(`Blocked uninvited teacher self-signup attempt for ${cleanEmail} (${uid}).`);
+    throw new HttpsError(
+      'permission-denied',
+      'Teacher accounts must be pre-enrolled in a class or provisioned by an administrator.'
+    );
   }
 
   const isTeacher = (derivedRole === 'teacher');
@@ -472,9 +483,9 @@ export async function handleBeforeUserCreatedLogic(event, customDeps = {}) {
   const profileCollection = isTeacher ? 'teacherProfiles' : 'studentProfiles';
   const emailField = isTeacher ? 'teacherEmails' : 'studentEmails';
 
-  logger.info(`New ${isTeacher ? 'teacher' : 'student'} signed up: ${email} (${uid})${isPreEnrolledTeacher ? ' [Pre-enrolled Teacher]' : ''}. Checking for pre-enrolled classes.`);
+  logger.info(`New ${isTeacher ? 'teacher' : 'student'} signed up: ${cleanEmail} (${uid})${isPreEnrolledTeacher ? ' [Pre-enrolled Teacher]' : ''}. Checking for pre-enrolled classes.`);
 
-  const querySnapshot = await classesRef.where(emailField, 'array-contains', email).get();
+  const querySnapshot = await classesRef.where(emailField, 'array-contains', cleanEmail).get();
 
   const batch = currentDb.batch();
   const userProfileRef = currentDb.collection(profileCollection).doc(uid);
@@ -485,14 +496,14 @@ export async function handleBeforeUserCreatedLogic(event, customDeps = {}) {
       classIds.push(doc.id);
       const classRef = doc.ref;
       if (isTeacher) {
-        batch.update(classRef, { [`teachers.${uid}`]: email });
+        batch.update(classRef, { [`teachers.${uid}`]: cleanEmail });
       } else {
-        batch.update(classRef, { [`students.${uid}`]: email });
+        batch.update(classRef, { [`students.${uid}`]: cleanEmail });
       }
     });
-    logger.info(`Found ${querySnapshot.size} pre-enrolled classes for ${email}, linking them.`);
+    logger.info(`Found ${querySnapshot.size} pre-enrolled classes for ${cleanEmail}, linking them.`);
   } else {
-    logger.info(`No pre-enrolled classes found for ${email}.`);
+    logger.info(`No pre-enrolled classes found for ${cleanEmail}.`);
   }
 
   // Create or merge the user's profile, linking any classes.
@@ -503,7 +514,7 @@ export async function handleBeforeUserCreatedLogic(event, customDeps = {}) {
   batch.set(userProfileRef, profileData, { merge: true });
 
   await batch.commit();
-  logger.info(`User profile and class links committed for ${email}.`);
+  logger.info(`User profile and class links committed for ${cleanEmail}.`);
 
   return {
     customClaims: newCustomClaims
@@ -525,6 +536,10 @@ export async function handleGetAllSystemStudentEmailsLogic(request, customDeps =
 
   const callerEmail = request.auth.token?.email || '';
   const callerRole = request.auth.token?.role || currentDeriveRole(callerEmail);
+
+  if (callerRole !== 'admin' && request.auth.token?.email_verified !== true) {
+    throw new HttpsError('permission-denied', 'Email address must be verified before accessing student directory.');
+  }
 
   if (callerRole !== 'teacher' && callerRole !== 'admin') {
     throw new HttpsError('permission-denied', 'Only teachers can access the system student directory.');

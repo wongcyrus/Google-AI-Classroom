@@ -6,6 +6,7 @@ vi.mock('firebase/firestore', () => ({
   collection: vi.fn((_db, name) => ({ path: name })),
   documentId: vi.fn(() => '__name__'),
   where: vi.fn((field, op, val) => ({ field, op, val })),
+  limit: vi.fn((n) => ({ limit: n })),
   query: vi.fn((col, ...constraints) => ({ col, constraints })),
   getDocs: vi.fn(),
 }));

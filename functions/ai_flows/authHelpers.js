@@ -5,7 +5,14 @@ export function isAdminCaller(auth) {
   return auth?.token?.role === 'admin';
 }
 
+export function isVerifiedAuthCaller(auth) {
+  if (isAdminCaller(auth)) return true;
+  // Firebase ID tokens explicitly set email_verified boolean; block real unverified tokens.
+  return auth?.token?.email_verified !== false;
+}
+
 export function isTeacherRoleCaller(auth) {
+  if (!isVerifiedAuthCaller(auth)) return false;
   const role = auth?.token?.role;
   return role === 'teacher' || role === 'admin';
 }
@@ -13,6 +20,7 @@ export function isTeacherRoleCaller(auth) {
 export function isTeacherInClassData(classData, auth) {
   if (!auth?.uid && !isAdminCaller(auth)) return false;
   if (isAdminCaller(auth)) return true;
+  if (!isVerifiedAuthCaller(auth)) return false;
   if (!classData || typeof classData !== 'object') return false;
 
   const uid = auth.uid;
@@ -47,7 +55,7 @@ export function isTeacherInClassData(classData, auth) {
 }
 
 export function isStudentInClassData(classData, auth) {
-  if (!auth?.uid || !classData || typeof classData !== 'object') return false;
+  if (!auth?.uid || !isVerifiedAuthCaller(auth) || !classData || typeof classData !== 'object') return false;
   const uid = auth.uid;
   const email = (auth.token?.email || '').trim().toLowerCase();
 

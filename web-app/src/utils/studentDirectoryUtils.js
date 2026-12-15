@@ -1,4 +1,13 @@
+import * as firestoreModule from 'firebase/firestore';
 import { collection, documentId, getDocs, query, where } from 'firebase/firestore';
+
+const getLimitConstraint = (n) => {
+  try {
+    return typeof firestoreModule.limit === 'function' ? firestoreModule.limit(n) : null;
+  } catch {
+    return null;
+  }
+};
 
 export function extractClassStudentEmails(classData = {}) {
   const emailSet = new Set();
@@ -53,8 +62,15 @@ export async function fetchStudentDirectoryByEmails(db, emails = []) {
       }
 
       const dirCol = collection(db, 'studentDirectory');
+      const limitConstraint = getLimitConstraint(CHUNK_SIZE);
       const snaps = await Promise.all(
-        chunks.map((chunk) => getDocs(query(dirCol, where(documentId(), 'in', chunk))))
+        chunks.map((chunk) =>
+          getDocs(
+            limitConstraint
+              ? query(dirCol, where(documentId(), 'in', chunk), limitConstraint)
+              : query(dirCol, where(documentId(), 'in', chunk))
+          )
+        )
       );
 
       for (const snap of snaps) {

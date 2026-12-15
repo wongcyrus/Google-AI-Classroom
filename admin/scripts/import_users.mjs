@@ -17,6 +17,7 @@
 import { initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore, FieldValue } from 'firebase-admin/firestore';
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 
@@ -77,7 +78,8 @@ function parseCSV(content) {
   return rows;
 }
 
-const defaultPasswordEnv = process.env.DEMO_PASSWORD || 'IT114115';
+const explicitDemoPassword = (process.env.DEMO_PASSWORD || '').trim();
+const generateStrongPassword = () => `${crypto.randomBytes(18).toString('base64url')}!9Aa`;
 
 async function importSingleUser({
   email,
@@ -86,11 +88,11 @@ async function importSingleUser({
   nickname = '',
   programme = '',
   studentClass = '',
-  password = defaultPasswordEnv,
+  password = '',
   classId = ''
 }) {
   const finalRole = (role || 'student').toLowerCase();
-  const finalPassword = password || defaultPasswordEnv;
+  const finalPassword = password || explicitDemoPassword || generateStrongPassword();
   const finalName = displayName || (nickname ? `${nickname} (${email.split('@')[0]})` : email.split('@')[0]);
 
   let userRecord;

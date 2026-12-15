@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import NativeDialog from './NativeDialog';
-import { collection, onSnapshot, doc, getDoc, query, where } from 'firebase/firestore';
+import { collection, onSnapshot, doc, getDoc, query, where, limit } from 'firebase/firestore';
 import { httpsCallable } from 'firebase/functions';
 import { db, functions } from '../firebase-config';
 import { exportToExcel } from '../utils/exportUtils';
@@ -288,7 +288,7 @@ export default function BingoResultsView({
 
     const unsubs = chunks.map((chunk, idx) =>
       onSnapshot(
-        query(collection(db, 'studentPasskeys'), where('studentEmail', 'in', chunk)),
+        query(collection(db, 'studentPasskeys'), where('studentEmail', 'in', chunk), limit(30)),
         (snapshot) => {
           const map = {};
           if (snapshot && typeof snapshot.forEach === 'function') {

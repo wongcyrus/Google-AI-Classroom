@@ -86,7 +86,7 @@ export const analyzeImage = onCallGenkit({
     memory: '2GiB',
     timeoutSeconds: 540,
     authPolicy: (auth) => {
-        return auth?.token?.role === 'teacher' || auth?.token?.role === 'admin';
+        return auth?.token?.role === 'admin' || (auth?.token?.email_verified !== false && auth?.token?.role === 'teacher');
     },
 }, analyzeImageFlow);
 
@@ -95,7 +95,7 @@ export const analyzeAllImages = onCallGenkit({
     memory: '2GiB',
     timeoutSeconds: 540,
     authPolicy: (auth) => {
-        return auth?.token?.role === 'teacher' || auth?.token?.role === 'admin';
+        return auth?.token?.role === 'admin' || (auth?.token?.email_verified !== false && auth?.token?.role === 'teacher');
     },
 }, analyzeAllImagesFlow);
 

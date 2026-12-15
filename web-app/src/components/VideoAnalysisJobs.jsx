@@ -136,10 +136,13 @@ const VideoAnalysisJobs = ({ classId, startTime, endTime, filterField, user }) =
 
       const aiJobsRef = collection(db, 'aiJobs');
       const allJobs = [];
+      const scopedClassId = selectedAnalysisJob?.classId || classId || '';
       
       for (let i = 0; i < aiJobIds.length; i += 30) {
         const batchIds = aiJobIds.slice(i, i + 30);
-        const q = query(aiJobsRef, where(documentId(), 'in', batchIds));
+        const q = scopedClassId
+          ? query(aiJobsRef, where('classId', '==', scopedClassId), where(documentId(), 'in', batchIds))
+          : query(aiJobsRef, where(documentId(), 'in', batchIds));
         const querySnapshot = await getDocs(q);
         querySnapshot.forEach(docSnap => {
           const jobData = docSnap.data();

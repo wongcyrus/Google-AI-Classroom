@@ -98,7 +98,7 @@ const PromptManagement = () => {
 
     if (uids.length > 0) {
         const usersRef = collection(db, 'users');
-        const q = query(usersRef, where(documentId(), 'in', uids));
+        const q = query(usersRef, where(documentId(), 'in', uids.slice(0, 30)), limit(30));
         const snapshot = await getDocs(q);
         const users = snapshot.docs.map(doc => ({ uid: doc.id, ...doc.data() }));
         setSharedWithUsers(users);

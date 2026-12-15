@@ -3,7 +3,7 @@ import { getAuth as getAdminAuth } from 'firebase-admin/auth';
 import { getFirestore as getAdminFirestore, FieldValue } from 'firebase-admin/firestore';
 import { initializeApp as initClient } from 'firebase/app';
 import { getAuth as getClientAuth, signInWithEmailAndPassword, signOut } from 'firebase/auth';
-import { getFirestore as getClientFirestore, collection, doc, getDoc, getDocs, updateDoc, setDoc, deleteDoc } from 'firebase/firestore';
+import { getFirestore as getClientFirestore, collection, doc, getDoc, getDocs, updateDoc, setDoc, deleteDoc, query, where, limit } from 'firebase/firestore';
 import { getStorage, ref, uploadBytes, getDownloadURL, getBytes, deleteObject } from 'firebase/storage';
 
 import fs from 'fs';
@@ -672,6 +672,62 @@ async function runSecurityRulesSuite() {
       setDoc(doc(clientDb, 'studentDirectory', student1Email), { email: student1Email, studentName: 'Teacher Updated Name' }),
       'Teacher can write studentDirectory'
     );
+
+    // Hardened isolation: Teacher CANNOT dump root collections unscoped or access unverified
+    await expectPermissionDenied(
+      getDocs(collection(clientDb, 'aiJobs')),
+      'Teacher CANNOT list root aiJobs without classId scope'
+    );
+    await expectPermissionDenied(
+      getDocs(collection(clientDb, 'screenshots')),
+      'Teacher CANNOT list root screenshots without classId scope'
+    );
+    await expectPermissionDenied(
+      getDocs(collection(clientDb, 'videoJobs')),
+      'Teacher CANNOT list root videoJobs without classId scope'
+    );
+    await expectPermissionDenied(
+      getDocs(collection(clientDb, 'irregularities')),
+      'Teacher CANNOT list root irregularities without classId scope'
+    );
+    await expectPermissionDenied(
+      getDocs(collection(clientDb, 'passkeyAuditLogs')),
+      'Teacher CANNOT list root passkeyAuditLogs collection'
+    );
+    await expectPermissionDenied(
+      getDocs(collection(clientDb, 'studentDirectory')),
+      'Teacher CANNOT list entire studentDirectory without limit<=30'
+    );
+    await expectAllowed(
+      getDocs(query(collection(clientDb, 'studentDirectory'), limit(30))),
+      'Teacher CAN run bounded studentDirectory query with limit(30)'
+    );
+    await expectAllowed(
+      getDocs(query(collection(clientDb, 'aiJobs'), where('classId', '==', classA))),
+      'Teacher CAN query aiJobs scoped to own Class A'
+    );
+
+    // Unverified teacher token MUST be rejected by Firestore rules
+    const unverifiedTeacherUid = `sec-unverified-teacher-${timestamp}`;
+    const unverifiedTeacherEmail = `sec.unverified.${timestamp}@vtc.edu.hk`;
+    await adminAuth.createUser({
+      uid: unverifiedTeacherUid,
+      email: unverifiedTeacherEmail,
+      password: defaultPassword,
+      emailVerified: false,
+    });
+    await adminAuth.setCustomUserClaims(unverifiedTeacherUid, { role: 'teacher' });
+    await signInWithEmailAndPassword(clientAuth, unverifiedTeacherEmail, defaultPassword);
+    await expectPermissionDenied(
+      getDoc(doc(clientDb, 'studentDirectory', student1Email)),
+      'Unverified teacher CANNOT read studentDirectory'
+    );
+    await expectPermissionDenied(
+      getDoc(doc(clientDb, 'classes', classA)),
+      'Unverified teacher CANNOT read classes'
+    );
+    await adminAuth.deleteUser(unverifiedTeacherUid).catch(() => {});
+    await signInWithEmailAndPassword(clientAuth, teacherEmail, defaultPassword);
 
     // Passkey Security & Whitelist Verification
     console.log(`\n🔑 Testing Passkey Security Rules & Whitelist Permissions...`);

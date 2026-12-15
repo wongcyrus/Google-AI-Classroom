@@ -32,6 +32,7 @@ vi.mock('firebase/firestore', () => ({
   })),
   query: vi.fn((colRef) => colRef),
   where: vi.fn(),
+  limit: vi.fn(),
   doc: vi.fn((db, col, id) => ({ path: `${col}/${id}`, id })),
   getDoc: vi.fn().mockResolvedValue({ exists: () => false }),
   getDocs: vi.fn().mockResolvedValue({ forEach: vi.fn() }),

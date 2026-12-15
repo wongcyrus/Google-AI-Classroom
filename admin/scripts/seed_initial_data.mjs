@@ -1,6 +1,7 @@
 import { initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore, FieldValue } from 'firebase-admin/firestore';
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -21,13 +22,18 @@ const app = initializeApp({ projectId }, `seed-app-${Date.now()}`);
 const auth = getAuth(app);
 const db = getFirestore(app);
 
-const defaultPasswordEnv = process.env.DEMO_PASSWORD || 'IT114115';
+const explicitDemoPassword = (process.env.DEMO_PASSWORD || '').trim();
+const allowProdSeed = process.argv.includes('--allow-prod-seed');
+
+function generateStrongPassword() {
+  return `${crypto.randomBytes(18).toString('base64url')}!9Aa`;
+}
 
 async function getOrCreateUser(
   email,
   role,
   displayName,
-  defaultPassword = defaultPasswordEnv,
+  defaultPassword = explicitDemoPassword || generateStrongPassword(),
   forcePasswordUpdate = false,
   preserveExistingProfile = false
 ) {
@@ -179,7 +185,18 @@ async function main() {
 
   const isDev = projectId.includes('dev');
   const isDevOrTest = projectId.includes('dev') || projectId.includes('test');
-  const shouldSyncDemoPasswords = isDevOrTest || Boolean(process.env.DEMO_PASSWORD);
+  if (!isDevOrTest && !allowProdSeed) {
+    console.error(`🚨 SAFETY ABORT: Refusing to seed demo accounts into non-dev project "${projectId}" without --allow-prod-seed.`);
+    process.exit(1);
+  }
+  if (explicitDemoPassword && explicitDemoPassword.length < 12) {
+    console.error('🚨 SAFETY ABORT: DEMO_PASSWORD must be at least 12 characters long.');
+    process.exit(1);
+  }
+  if (!explicitDemoPassword) {
+    console.log('🔐 No DEMO_PASSWORD set; generating unique random passwords for newly created accounts.');
+  }
+  const shouldSyncDemoPasswords = Boolean(explicitDemoPassword && isDevOrTest);
   const demoTeachers = [
     { email: 'teacher1@vtc.edu.hk', displayName: 'Teacher 1 (Lead Instructor)' },
     { email: 'teacher2@vtc.edu.hk', displayName: 'Teacher 2 (Co-Instructor)' },

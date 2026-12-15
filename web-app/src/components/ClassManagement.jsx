@@ -4,7 +4,7 @@ import AudioPromptSelector from './AudioPromptSelector';
 import ImagePromptSelector from './ImagePromptSelector';
 import TranslationPromptSelector from './TranslationPromptSelector';
 import ClassPromptField from './class-management/ClassPromptField';
-import { doc, getDoc, setDoc, updateDoc, onSnapshot, deleteDoc, collection, getDocs, query, where } from 'firebase/firestore';
+import { doc, getDoc, setDoc, updateDoc, onSnapshot, deleteDoc, collection, getDocs, query, where, limit } from 'firebase/firestore';
 import { httpsCallable } from 'firebase/functions';
 import { db, auth, functions } from '../firebase-config';
 import { subscribeDocShared } from '../utils/sharedFirestoreListeners';
@@ -481,7 +481,7 @@ const ClassManagement = ({ user, embeddedClassId }) => {
 
     const unsubs = chunks.map((chunk, idx) =>
       onSnapshot(
-        query(collection(db, 'studentPasskeys'), where('studentEmail', 'in', chunk)),
+        query(collection(db, 'studentPasskeys'), where('studentEmail', 'in', chunk), limit(30)),
         (snapshot) => {
           const map = {};
           if (snapshot && typeof snapshot.forEach === 'function') {

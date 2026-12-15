@@ -7,6 +7,10 @@ service firebase.storage {
       return request.auth != null;
     }
 
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.get('email_verified', false) == true;
+    }
+
     function isAdmin() {
       return isSignedIn() &&
         'role' in request.auth.token &&
@@ -22,39 +26,40 @@ service firebase.storage {
 
     function isTeacher() {
       return isSignedIn() && (
-        ('role' in request.auth.token && request.auth.token.role == 'teacher') ||
         isAdmin() ||
-        (hasTokenEmail() &&
-         request.auth.token.email.lower().matches('.*@vtc\\.edu\\.hk') &&
-         !request.auth.token.email.lower().matches('.*@stu\\.vtc\\.edu\\.hk'))
+        (isEmailVerified() && 'role' in request.auth.token && request.auth.token.role == 'teacher')
       );
     }
 
     function isTeacherInClassData(classData) {
       return isSignedIn() && (
-        isAdmin() ||
-        (hasTokenEmail() && (
-          ('teacherEmails' in classData && classData.teacherEmails is list &&
-            (request.auth.token.email in classData.teacherEmails ||
-             request.auth.token.email.lower() in classData.teacherEmails)) ||
-          ('teacherEmail' in classData && classData.teacherEmail is string &&
-            (classData.teacherEmail == request.auth.token.email ||
-             classData.teacherEmail.lower() == request.auth.token.email.lower()))
-        )) ||
-        ('teachers' in classData && (classData.teachers is map || classData.teachers is list) &&
-          request.auth.uid in classData.teachers) ||
-        ('teacherUid' in classData && classData.teacherUid is string &&
-          classData.teacherUid == request.auth.uid) ||
-        ('ownerUid' in classData && classData.ownerUid is string &&
-          classData.ownerUid == request.auth.uid) ||
-        ('createdBy' in classData && classData.createdBy is string &&
-          classData.createdBy == request.auth.uid)
+        isAdmin() || (
+          isEmailVerified() && (
+            (hasTokenEmail() && (
+              ('teacherEmails' in classData && classData.teacherEmails is list &&
+                (request.auth.token.email in classData.teacherEmails ||
+                 request.auth.token.email.lower() in classData.teacherEmails)) ||
+              ('teacherEmail' in classData && classData.teacherEmail is string &&
+                (classData.teacherEmail == request.auth.token.email ||
+                 classData.teacherEmail.lower() == request.auth.token.email.lower()))
+            )) ||
+            ('teachers' in classData && (classData.teachers is map || classData.teachers is list) &&
+              request.auth.uid in classData.teachers) ||
+            ('teacherUid' in classData && classData.teacherUid is string &&
+              classData.teacherUid == request.auth.uid) ||
+            ('ownerUid' in classData && classData.ownerUid is string &&
+              classData.ownerUid == request.auth.uid) ||
+            ('createdBy' in classData && classData.createdBy is string &&
+              classData.createdBy == request.auth.uid)
+          )
+        )
       );
     }
 
     function isTeacherInClass(classId) {
       return isSignedIn() && (
         isAdmin() || (
+          isEmailVerified() &&
           classId != '' &&
           firestore.exists(/databases/(default)/documents/classes/$(classId)) &&
           isTeacherInClassData(firestore.get(/databases/(default)/documents/classes/$(classId)).data)
@@ -63,7 +68,7 @@ service firebase.storage {
     }
 
     function isStudentInClassData(classData) {
-      return isSignedIn() && (
+      return isSignedIn() && isEmailVerified() && (
         (hasTokenEmail() &&
          'studentEmails' in classData &&
          classData.studentEmails is list &&
@@ -77,6 +82,7 @@ service firebase.storage {
 
     function isStudentInClass(classId) {
       return isSignedIn() &&
+        isEmailVerified() &&
         classId != '' &&
         firestore.exists(/databases/(default)/documents/classes/$(classId)) &&
         isStudentInClassData(firestore.get(/databases/(default)/documents/classes/$(classId)).data);
@@ -141,7 +147,7 @@ service firebase.storage {
     }
 
     match /mock/{allPaths=**} {
-      allow read: if isSignedIn();
+      allow read: if isEmailVerified();
     }
 
     match /videos/{classId}/{videoId} {

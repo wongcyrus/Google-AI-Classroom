@@ -213,6 +213,24 @@ describe('User Management Logic (functions/auth_triggers/userManagement.js)', ()
 
       expect(result.customClaims).toEqual({ role: 'student' });
     });
+
+    it('blocks uninvited self-signup from obtaining teacher role even on teacher domain', async () => {
+      const mockDb = createMockFirestore({
+        preEnrolledTeacher: false,
+        preEnrolledClasses: []
+      });
+
+      await expect(
+        handleBeforeUserCreatedLogic(
+          { data: { uid: 'attacker_uid', email: 'probe.attacker@vtc.edu.hk' } },
+          {
+            db: mockDb,
+            deriveUserRole: () => 'teacher',
+            FieldValue: mockFieldValue
+          }
+        )
+      ).rejects.toThrow(/pre-enrolled in a class or provisioned by an administrator/i);
+    });
   });
 
   describe('handleGetAllSystemStudentEmailsLogic', () => {
@@ -224,16 +242,25 @@ describe('User Management Logic (functions/auth_triggers/userManagement.js)', ()
     it('throws permission-denied if caller is a student', async () => {
       const studentReq = {
         auth: {
-          token: { email: 'student@stu.vtc.edu.hk', role: 'student' },
+          token: { email: 'student@stu.vtc.edu.hk', role: 'student', email_verified: true },
         },
       };
       await expect(handleGetAllSystemStudentEmailsLogic(studentReq)).rejects.toThrow('Only teachers can access');
     });
 
+    it('throws permission-denied if teacher email is unverified', async () => {
+      const unverifiedTeacherReq = {
+        auth: {
+          token: { email: 'unverified@vtc.edu.hk', role: 'teacher', email_verified: false },
+        },
+      };
+      await expect(handleGetAllSystemStudentEmailsLogic(unverifiedTeacherReq)).rejects.toThrow(/verified/i);
+    });
+
     it('aggregates, deduplicates, and sorts student emails from Auth and Firestore when caller is teacher', async () => {
       const teacherReq = {
         auth: {
-          token: { email: 'teacher@vtc.edu.hk', role: 'teacher' },
+          token: { email: 'teacher@vtc.edu.hk', role: 'teacher', email_verified: true },
         },
       };
 
