@@ -99,7 +99,7 @@ describe('extractTaskDemoSteps', () => {
 
     const res = await handleExtractTaskDemoSteps({
       classId: 'c1',
-      demoVideoPath: 'demos/docker_demo.mp4',
+      demoVideoPath: 'classes/c1/tasks/demos/docker_demo.mp4',
       promptGuidelines: 'Focus on container build commands',
     });
 
@@ -122,7 +122,7 @@ describe('extractTaskDemoSteps', () => {
     await expect(
       handleExtractTaskDemoSteps({
         classId: 'c1',
-        demoVideoPath: 'demos/demo.mp4',
+        demoVideoPath: 'classes/c1/tasks/demos/demo.mp4',
       })
     ).rejects.toThrow(/Failed to parse AI rubric response as JSON/);
   });
@@ -143,7 +143,7 @@ describe('extractTaskDemoSteps', () => {
 
     const res = await handleExtractTaskDemoSteps({
       classId: 'c1',
-      demoVideoPath: 'gs://test-bucket/video.mp4',
+      demoVideoPath: 'gs://test-bucket/classes/c1/tasks/demos/video.mp4',
     });
 
     expect(res.title).toBe('Markdown Fenced Task');
@@ -163,7 +163,7 @@ describe('extractTaskDemoSteps', () => {
 
     const res = await handleExtractTaskDemoSteps({
       classId: 'c1',
-      demoVideoPath: 'demo.mp4',
+      demoVideoPath: 'classes/c1/tasks/demos/demo.mp4',
     });
 
     expect(res.title).toBe('Task with Log Error');
@@ -188,8 +188,8 @@ describe('extractTaskDemoSteps', () => {
 
     const runFn = extractTaskDemoSteps.run || extractTaskDemoSteps;
     const res = await runFn({
-      auth: { uid: 'teacher_1' },
-      data: { classId: 'c1', demoVideoPath: 'demo.mp4' },
+      auth: { uid: 'teacher_1', token: { role: 'teacher', email_verified: true } },
+      data: { classId: 'c1', demoVideoPath: 'classes/c1/tasks/demos/demo.mp4' },
     });
 
     expect(res.title).toBe('Auth Task');
@@ -200,8 +200,8 @@ describe('extractTaskDemoSteps', () => {
     });
     await expect(
       runFn({
-        auth: { uid: 'intruder_teacher', token: { role: 'teacher' } },
-        data: { classId: 'c1', demoVideoPath: 'demo.mp4' },
+        auth: { uid: 'intruder_teacher', token: { role: 'teacher', email_verified: true } },
+        data: { classId: 'c1', demoVideoPath: 'classes/c1/tasks/demos/demo.mp4' },
       })
     ).rejects.toThrow(/Only teachers assigned to this class/);
   });
@@ -286,7 +286,7 @@ describe('extractTaskDemoSteps', () => {
     const libraryPromptText = 'Extract rigorous Docker containerization milestones with terminal inspection.';
     const res = await handleExtractTaskDemoSteps({
       classId: 'c1',
-      demoVideoPath: 'tasks/demo1.mp4',
+      demoVideoPath: 'classes/c1/tasks/demos/demo1.mp4',
       promptText: libraryPromptText,
       promptGuidelines: 'Focus on port 8080.',
     });

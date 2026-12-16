@@ -103,6 +103,13 @@ async function removeClassFromProfiles(collectionName, classId) {
  * ensuring no orphaned files remain regardless of whether the delete
  * came from the UI, a CLI script, or Firestore TTL.
  */
+function isSafeScopedDeletePath(rawPath, expectedPrefixes) {
+  if (typeof rawPath !== 'string' || !rawPath.trim()) return false;
+  const cleaned = rawPath.trim().replace(/^\/+/, '');
+  if (cleaned.includes('..') || cleaned.includes('\\') || cleaned.includes('\0')) return false;
+  return expectedPrefixes.some((prefix) => prefix && cleaned.startsWith(prefix) && cleaned.length > prefix.length);
+}
+
 export const onScreenshotDocDeleted = onDocumentDeleted({
   document: 'screenshots/{screenshotId}',
   region: FUNCTION_REGION,
@@ -111,8 +118,14 @@ export const onScreenshotDocDeleted = onDocumentDeleted({
   if (!docData) return;
 
   const imagePath = docData.imagePath || docData.storagePath;
+  const classId = docData.classId;
   if (!imagePath) {
     logger.info(`Screenshot doc ${event.params.screenshotId} deleted but had no imagePath.`);
+    return;
+  }
+  const allowedPrefixes = classId ? [`screenshots/${classId}/`] : ['screenshots/'];
+  if (!isSafeScopedDeletePath(imagePath, allowedPrefixes)) {
+    logger.warn(`[Security] Blocked cross-scope Storage delete on screenshot doc ${event.params.screenshotId}: ${imagePath}`);
     return;
   }
 
@@ -138,8 +151,16 @@ export const onAudioDocDeleted = onDocumentDeleted({
   if (!docData) return;
 
   const audioPath = docData.audioPath || docData.storagePath;
+  const classId = docData.classId;
   if (!audioPath) {
     logger.info(`Audio doc ${event.params.audioId} deleted but had no audioPath.`);
+    return;
+  }
+  const allowedPrefixes = classId
+    ? [`audio/${classId}/`, `irregularities/${classId}/`]
+    : ['audio/', 'irregularities/'];
+  if (!isSafeScopedDeletePath(audioPath, allowedPrefixes)) {
+    logger.warn(`[Security] Blocked cross-scope Storage delete on audio doc ${event.params.audioId}: ${audioPath}`);
     return;
   }
 
@@ -534,8 +555,14 @@ export const onVideoJobDocDeleted = onDocumentDeleted({
   if (!docData) return;
 
   const videoPath = docData.videoPath || docData.resultVideoPath;
+  const classId = docData.classId;
   if (!videoPath) {
     logger.info(`VideoJob doc ${event.params.jobId} deleted but had no videoPath.`);
+    return;
+  }
+  const allowedPrefixes = classId ? [`videos/${classId}/`] : ['videos/'];
+  if (!isSafeScopedDeletePath(videoPath, allowedPrefixes)) {
+    logger.warn(`[Security] Blocked cross-scope Storage delete on videoJob doc ${event.params.jobId}: ${videoPath}`);
     return;
   }
 
@@ -561,8 +588,14 @@ export const onZipJobDocDeleted = onDocumentDeleted({
   if (!docData) return;
 
   const zipPath = docData.zipPath || docData.destinationPath;
+  const classId = docData.classId;
   if (!zipPath) {
     logger.info(`ZipJob doc ${event.params.jobId} deleted but had no zipPath.`);
+    return;
+  }
+  const allowedPrefixes = classId ? [`zips/${classId}/`] : ['zips/'];
+  if (!isSafeScopedDeletePath(zipPath, allowedPrefixes)) {
+    logger.warn(`[Security] Blocked cross-scope Storage delete on zipJob doc ${event.params.jobId}: ${zipPath}`);
     return;
   }
 

@@ -452,32 +452,36 @@ describe('AuthComponent Component', () => {
     errSpy.mockRestore();
   });
 
-  it('does not auto-reinitialize QR session in a loop once session status becomes expired', async () => {
+  it('does not auto-reinitialize QR session in a loop once session status becomes expired via claimDesktopLoginToken', async () => {
     vi.spyOn(browserDetection, 'isHandheldPhone').mockReturnValue(false);
-    let snapshotCb = null;
-    const { onSnapshot } = await import('firebase/firestore');
-    vi.mocked(onSnapshot).mockImplementation((ref, cb) => {
-      snapshotCb = cb;
-      return vi.fn();
-    });
     const { httpsCallable } = await import('firebase/functions');
-    const expiringFn = vi.fn().mockResolvedValue({
-      data: { sessionId: 'sess-exp-1', expiresAtMillis: Date.now() + 60000 },
+    const initFn = vi.fn().mockResolvedValue({
+      data: {
+        sessionId: 'sess-exp-1',
+        sessionSecret: 'sec-1',
+        pollSecret: 'poll-sec-1',
+        expiresAtMillis: Date.now() + 60000,
+      },
     });
-    vi.mocked(httpsCallable).mockImplementation(() => expiringFn);
+    const claimFn = vi.fn().mockResolvedValue({
+      data: { status: 'expired' },
+    });
+    vi.mocked(httpsCallable).mockImplementation((_fns, name) => {
+      if (name === 'claimDesktopLoginToken') return claimFn;
+      return initFn;
+    });
 
     render(<AuthComponent />);
 
-    await waitFor(() => {
-      expect(snapshotCb).toBeTruthy();
-    });
-    snapshotCb({ exists: () => true, data: () => ({ status: 'expired' }) });
-
-    await waitFor(() => {
-      expect(screen.getByText(/QR Code Expired/i)).toBeInTheDocument();
-    });
+    await waitFor(
+      () => {
+        expect(screen.getByText(/QR Code Expired/i)).toBeInTheDocument();
+      },
+      { timeout: 4000 }
+    );
+    expect(claimFn).toHaveBeenCalledWith({ sessionId: 'sess-exp-1', pollSecret: 'poll-sec-1' });
     await new Promise((r) => setTimeout(r, 30));
-    expect(expiringFn).toHaveBeenCalledTimes(1);
+    expect(initFn).toHaveBeenCalledTimes(1);
   });
 });
 

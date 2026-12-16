@@ -11,7 +11,7 @@ const db = getFirestore();
 const adminAuth = getAuth();
 
 const sanitizeEmailList = (arr) =>
-  Array.isArray(arr) ? arr.map((e) => (typeof e === 'string' ? e.replace(/\s/g, '') : '')).filter(Boolean) : [];
+  Array.isArray(arr) ? arr.map((e) => (typeof e === 'string' ? e.replace(/\s/g, '').toLowerCase() : '')).filter(Boolean) : [];
 
 export const PUBLIC_STUDENT_CONFIG_FIELDS = [
   'name',
@@ -126,9 +126,16 @@ const getOrCreateUsers = async (emails, userType) => {
                 const userRecord = await adminAuth.getUserByEmail(email);
                 logger.info(`Found existing user for ${email} with UID ${userRecord.uid}.`);
 
-                // 2. Check if the role needs updating.
+                // 2. Check if the role needs updating (never downgrade an existing admin, and preserve other claims).
+                if (userRecord.customClaims?.role === 'admin') {
+                    logger.info(`Preserving existing 'admin' role for ${email} (${userRecord.uid}).`);
+                    return userRecord;
+                }
                 if (userRecord.customClaims?.role !== derivedRole) {
-                    await adminAuth.setCustomUserClaims(userRecord.uid, { role: derivedRole });
+                    await adminAuth.setCustomUserClaims(userRecord.uid, {
+                        ...(userRecord.customClaims || {}),
+                        role: derivedRole,
+                    });
                     logger.info(`Updated role to '${derivedRole}' for existing user ${email}`);
                 }
                 return userRecord;
@@ -458,17 +465,18 @@ export async function handleBeforeUserCreatedLogic(event, customDeps = {}) {
   const cleanEmail = email.trim().toLowerCase();
   const classesRef = currentDb.collection('classes');
 
-  // Check if this email was pre-registered as a teacher in any existing class
-  const teacherPreEnrollSnapshot = await classesRef.where('teacherEmails', 'array-contains', cleanEmail).limit(1).get();
-  const isPreEnrolledTeacher = !teacherPreEnrollSnapshot.empty;
-
-  let derivedRole = isPreEnrolledTeacher ? 'teacher' : currentDeriveRole(cleanEmail);
+  // Derive institutional role from email domain first (pre-enrollment alone must never elevate a student/external domain to teacher)
+  const derivedRole = currentDeriveRole(cleanEmail);
   if (!derivedRole) {
     throw new HttpsError('invalid-argument', `Please use a valid institutional email address (${currentGetAllowed()}).`);
   }
 
+  // Check if this email was pre-registered as a teacher in any existing class
+  const teacherPreEnrollSnapshot = await classesRef.where('teacherEmails', 'array-contains', cleanEmail).limit(1).get();
+  const isPreEnrolledTeacher = !teacherPreEnrollSnapshot.empty;
+
   // Zero-trust signup guard: never grant elevated 'teacher' privileges via open self-signup
-  // unless the instructor was explicitly pre-enrolled in a class (or created via Admin SDK).
+  // unless the instructor has an institutional teacher domain AND was explicitly pre-enrolled in a class.
   if (derivedRole === 'teacher' && !isPreEnrolledTeacher) {
     logger.warn(`Blocked uninvited teacher self-signup attempt for ${cleanEmail} (${uid}).`);
     throw new HttpsError(
@@ -535,7 +543,7 @@ export async function handleGetAllSystemStudentEmailsLogic(request, customDeps =
   }
 
   const callerEmail = request.auth.token?.email || '';
-  const callerRole = request.auth.token?.role || currentDeriveRole(callerEmail);
+  const callerRole = request.auth.token?.role;
 
   if (callerRole !== 'admin' && request.auth.token?.email_verified !== true) {
     throw new HttpsError('permission-denied', 'Email address must be verified before accessing student directory.');
@@ -545,6 +553,7 @@ export async function handleGetAllSystemStudentEmailsLogic(request, customDeps =
     throw new HttpsError('permission-denied', 'Only teachers can access the system student directory.');
   }
 
+  const isAdmin = callerRole === 'admin';
   const studentEmailsSet = new Set();
   const studentProfilesMap = {};
 
@@ -552,45 +561,53 @@ export async function handleGetAllSystemStudentEmailsLogic(request, customDeps =
     typeof colRef?.select === 'function' ? colRef.select(...fields) : colRef
   );
 
-  // Fetch all 4 sources in parallel with field projection to cut latency and memory usage
+  // Admins can query the global system directory across all 4 sources.
+  // Non-admin teachers are strictly scoped to classes they are assigned to teach (least-privilege PII boundary).
   const [studentDirSnap, authStudentEmails, classesSnap, studentProfilesSnap] = await Promise.all([
-    // 1. Central studentDirectory collection
-    selectFields(
-      currentDb.collection('studentDirectory'),
-      'email', 'studentName', 'nickname', 'programme', 'studentClass'
-    ).get().catch((dirErr) => {
-      logger.warn('Error querying studentDirectory:', dirErr);
-      return null;
-    }),
+    // 1. Central studentDirectory collection (admin only)
+    isAdmin
+      ? selectFields(
+          currentDb.collection('studentDirectory'),
+          'email', 'studentName', 'nickname', 'programme', 'studentClass'
+        ).get().catch((dirErr) => {
+          logger.warn('Error querying studentDirectory:', dirErr);
+          return null;
+        })
+      : Promise.resolve(null),
 
-    // 2. Firebase Auth users paginated list
-    (async () => {
-      const emails = [];
-      try {
-        let nextPageToken;
-        do {
-          const listUsersResult = await currentAuth.listUsers(1000, nextPageToken);
-          for (const userRecord of listUsersResult.users) {
-            if (!userRecord.email) continue;
-            const role = userRecord.customClaims?.role || currentDeriveRole(userRecord.email);
-            if (role === 'student') {
-              emails.push(userRecord.email.trim().toLowerCase());
-            }
+    // 2. Firebase Auth users paginated list (admin only)
+    isAdmin
+      ? (async () => {
+          const emails = [];
+          try {
+            let nextPageToken;
+            do {
+              const listUsersResult = await currentAuth.listUsers(1000, nextPageToken);
+              for (const userRecord of listUsersResult.users) {
+                if (!userRecord.email) continue;
+                const role = userRecord.customClaims?.role || currentDeriveRole(userRecord.email);
+                if (role === 'student') {
+                  emails.push(userRecord.email.trim().toLowerCase());
+                }
+              }
+              nextPageToken = listUsersResult.pageToken;
+            } while (nextPageToken);
+          } catch (authErr) {
+            logger.warn('Error listing users from auth:', authErr);
           }
-          nextPageToken = listUsersResult.pageToken;
-        } while (nextPageToken);
-      } catch (authErr) {
-        logger.warn('Error listing users from auth:', authErr);
-      }
-      return emails;
-    })(),
+          return emails;
+        })()
+      : Promise.resolve([]),
 
-    // 3. Classes collection (optionally teacher-scoped when requested)
+    // 3. Classes collection (always teacher-scoped for non-admin teachers)
     (async () => {
       try {
         let classesQuery = currentDb.collection('classes');
         const normalizedCallerEmail = callerEmail.trim().toLowerCase();
-        if (request.data?.teacherScoped === true && callerRole !== 'admin' && normalizedCallerEmail && typeof classesQuery.where === 'function') {
+        if (!isAdmin) {
+          if (!normalizedCallerEmail || typeof classesQuery.where !== 'function') {
+            return null;
+          }
           classesQuery = classesQuery.where('teacherEmails', 'array-contains', normalizedCallerEmail);
         }
         return await selectFields(classesQuery, 'studentEmails', 'students', 'studentProfiles').get();
@@ -600,14 +617,16 @@ export async function handleGetAllSystemStudentEmailsLogic(request, customDeps =
       }
     })(),
 
-    // 4. StudentProfiles collection
-    selectFields(
-      currentDb.collection('studentProfiles'),
-      'email', 'studentName', 'nickname', 'programme', 'studentClass'
-    ).get().catch((spErr) => {
-      logger.warn('Error querying studentProfiles for student emails:', spErr);
-      return null;
-    }),
+    // 4. StudentProfiles collection (admin only)
+    isAdmin
+      ? selectFields(
+          currentDb.collection('studentProfiles'),
+          'email', 'studentName', 'nickname', 'programme', 'studentClass'
+        ).get().catch((spErr) => {
+          logger.warn('Error querying studentProfiles for student emails:', spErr);
+          return null;
+        })
+      : Promise.resolve(null),
   ]);
 
   // Merge in deterministic priority order: studentDirectory -> Auth -> classes -> studentProfiles

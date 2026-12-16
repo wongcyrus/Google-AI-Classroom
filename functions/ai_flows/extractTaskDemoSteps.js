@@ -1,6 +1,7 @@
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import { getFirestore } from 'firebase-admin/firestore';
 import { getStorage } from 'firebase-admin/storage';
+import { assertScopedStoragePath } from './storagePathUtils.js';
 import { CORS_ORIGINS, FUNCTION_REGION } from './config.js';
 import { generateWithResilience } from './analysisFlows.js';
 import { logJob } from './jobLogger.js';
@@ -36,13 +37,14 @@ export const handleExtractTaskDemoSteps = async ({
     : false;
   let resolvedVideoUri = null;
   if (demoVideoPath) {
-    if (isYouTube || demoVideoPath.startsWith('http://') || demoVideoPath.startsWith('https://')) {
-      resolvedVideoUri = demoVideoPath;
-    } else if (demoVideoPath.startsWith('gs://')) {
-      resolvedVideoUri = demoVideoPath;
-    } else {
-      resolvedVideoUri = `gs://${bucketName}/${demoVideoPath.replace(/^\/+/, '')}`;
-    }
+    const allowedDemoPrefixes = classId
+      ? [`classes/${classId}/tasks/`, `recordings/${classId}/`, `videos/${classId}/`]
+      : ['classes/', 'recordings/', 'videos/'];
+    const scoped = assertScopedStoragePath(demoVideoPath, allowedDemoPrefixes, {
+      bucketName,
+      allowYoutube: true,
+    });
+    resolvedVideoUri = isYouTube ? scoped : `gs://${bucketName}/${scoped}`;
   }
 
   const targetMaxScore = Number(maxScore) || 100;

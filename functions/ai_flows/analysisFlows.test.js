@@ -599,8 +599,8 @@ describe('Analysis Flows End-to-End Orchestration', () => {
       return { get: vi.fn().mockResolvedValue({ exists: false }) };
     });
 
-    const otherTeacherSideChannel = { context: { auth: { uid: 'other_teacher', token: { role: 'teacher' } } } };
-    const studentSideChannel = { context: { auth: { uid: 'stu_1', token: { role: 'student' } } } };
+    const otherTeacherSideChannel = { context: { auth: { uid: 'other_teacher', token: { role: 'teacher', email_verified: true } } } };
+    const studentSideChannel = { context: { auth: { uid: 'stu_1', token: { role: 'student', email_verified: true } } } };
 
     await expect(
       analyzeImageFlow({ screenshots: {}, prompt: 'p', classId: 'c1' }, otherTeacherSideChannel)
@@ -626,7 +626,7 @@ describe('Analysis Flows End-to-End Orchestration', () => {
 
     // Enrolled student accessing own face fallback succeeds (hits disabled check cleanly)
     const selfFace = await analyzeFaceFallbackFlow(
-      { classId: 'c1', studentUid: 'stu_1', studentEmail: 'stu1@school.edu', webcamUrl: 'https://storage/f.jpg' },
+      { classId: 'c1', studentUid: 'stu_1', studentEmail: 'stu1@school.edu', webcamUrl: 'temp_ai/fallback_stu_1_123.jpg' },
       studentSideChannel
     );
     expect(selfFace.faceStatus).toBe('disabled');

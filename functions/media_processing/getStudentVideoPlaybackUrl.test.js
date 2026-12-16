@@ -225,7 +225,7 @@ describe('getStudentVideoPlaybackUrl Logic', () => {
 
     it('throws invalid-argument error when jobId is missing', async () => {
       await expect(
-        executeGetStudentVideoPlaybackUrl({ auth: { uid: 'student-1' }, data: {} })
+        executeGetStudentVideoPlaybackUrl({ auth: { uid: 'student-1', token: { role: 'student', email_verified: true } }, data: {} })
       ).rejects.toThrow(/jobId is required/);
     });
 
@@ -234,7 +234,7 @@ describe('getStudentVideoPlaybackUrl Logic', () => {
       const storage = createMockStorage();
       await expect(
         executeGetStudentVideoPlaybackUrl(
-          { auth: { uid: 'student-1' }, data: { jobId: 'job-404' } },
+          { auth: { uid: 'student-1', token: { role: 'student', email_verified: true } }, data: { jobId: 'job-404' } },
           { db, storage }
         )
       ).rejects.toThrow(/Video job not found/);
@@ -247,7 +247,7 @@ describe('getStudentVideoPlaybackUrl Logic', () => {
       const storage = createMockStorage();
       await expect(
         executeGetStudentVideoPlaybackUrl(
-          { auth: { uid: 'student-intruder' }, data: { jobId: 'job-1' } },
+          { auth: { uid: 'student-intruder', token: { role: 'student', email_verified: true } }, data: { jobId: 'job-1' } },
           { db, storage }
         )
       ).rejects.toThrow(/You do not have permission/);
@@ -260,7 +260,7 @@ describe('getStudentVideoPlaybackUrl Logic', () => {
       const storage = createMockStorage();
       await expect(
         executeGetStudentVideoPlaybackUrl(
-          { auth: { uid: 'student-1' }, data: { jobId: 'job-1' } },
+          { auth: { uid: 'student-1', token: { role: 'student', email_verified: true } }, data: { jobId: 'job-1' } },
           { db, storage }
         )
       ).rejects.toThrow(/Screen recordings for exam or test periods are confidential/);
@@ -280,7 +280,7 @@ describe('getStudentVideoPlaybackUrl Logic', () => {
       });
       const storage = createMockStorage();
       const result = await executeGetStudentVideoPlaybackUrl(
-        { auth: { uid: 'teacher-1', token: { role: 'teacher' } }, data: { jobId: 'job-1' } },
+        { auth: { uid: 'teacher-1', token: { role: 'teacher', email_verified: true } }, data: { jobId: 'job-1' } },
         { db, storage }
       );
       expect(result.url).toBe('https://signed-url.example.com/video.mp4');
@@ -300,7 +300,7 @@ describe('getStudentVideoPlaybackUrl Logic', () => {
       const storage = createMockStorage();
       await expect(
         executeGetStudentVideoPlaybackUrl(
-          { auth: { uid: 'other-teacher', token: { role: 'teacher', email: 'other@vtc.edu.hk' } }, data: { jobId: 'job-1' } },
+          { auth: { uid: 'other-teacher', token: { role: 'teacher', email: 'other@vtc.edu.hk', email_verified: true } }, data: { jobId: 'job-1' } },
           { db, storage }
         )
       ).rejects.toThrow(/You do not have permission/);
@@ -313,7 +313,7 @@ describe('getStudentVideoPlaybackUrl Logic', () => {
       const storage = createMockStorage();
       await expect(
         executeGetStudentVideoPlaybackUrl(
-          { auth: { uid: 'student-1' }, data: { jobId: 'job-1' } },
+          { auth: { uid: 'student-1', token: { role: 'student', email_verified: true } }, data: { jobId: 'job-1' } },
           { db, storage }
         )
       ).rejects.toThrow(/Video path not available/);
@@ -326,7 +326,7 @@ describe('getStudentVideoPlaybackUrl Logic', () => {
       const storage = createMockStorage({ fileExists: false });
       await expect(
         executeGetStudentVideoPlaybackUrl(
-          { auth: { uid: 'student-1' }, data: { jobId: 'job-1' } },
+          { auth: { uid: 'student-1', token: { role: 'student', email_verified: true } }, data: { jobId: 'job-1' } },
           { db, storage }
         )
       ).rejects.toThrow(/Video file not found in storage/);
@@ -344,7 +344,7 @@ describe('getStudentVideoPlaybackUrl Logic', () => {
       });
       const storage = createMockStorage({ signedUrl: 'https://storage.googleapis.com/v4-signed-link' });
       const result = await executeGetStudentVideoPlaybackUrl(
-        { auth: { uid: 'student-1' }, data: { jobId: 'job-1' } },
+        { auth: { uid: 'student-1', token: { role: 'student', email_verified: true } }, data: { jobId: 'job-1' } },
         { db, storage }
       );
       expect(result.url).toBe('https://storage.googleapis.com/v4-signed-link');
@@ -363,7 +363,7 @@ describe('getStudentVideoPlaybackUrl Logic', () => {
       });
       const storage = createMockStorage({ signError: new Error('signBlob unavailable') });
       const result = await executeGetStudentVideoPlaybackUrl(
-        { auth: { uid: 'student-1' }, data: { jobId: 'job-1' } },
+        { auth: { uid: 'student-1', token: { role: 'student', email_verified: true } }, data: { jobId: 'job-1' } },
         { db, storage }
       );
       expect(result.url).toBe('https://fallback.storage.url/video.mp4');

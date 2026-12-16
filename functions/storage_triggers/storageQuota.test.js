@@ -375,17 +375,9 @@ describe('Storage Quota Calculations (functions/storage_triggers/storageQuota.js
     });
 
     it('throws permission-denied if caller is an unrelated teacher or student not assigned to class doc', async () => {
-      mockDoc.get.mockResolvedValueOnce({
-        exists: true,
-        data: () => ({
-          teacherEmails: ['other@school.com'],
-          teachers: { t1: true },
-        }),
-      });
-
       await expect(
         recalculateStorageUsage({
-          auth: { uid: 'student1', token: { role: 'student', email: 'student@school.com' } },
+          auth: { uid: 'student1', token: { role: 'student', email: 'student@school.com', email_verified: true } },
           data: { classId: 'CLASS_1' },
         })
       ).rejects.toThrow(/Only teachers assigned to this class/);
@@ -401,7 +393,7 @@ describe('Storage Quota Calculations (functions/storage_triggers/storageQuota.js
 
       await expect(
         recalculateStorageUsage({
-          auth: { uid: 'other_teacher', token: { role: 'teacher', email: 'intruder@school.com' } },
+          auth: { uid: 'other_teacher', token: { role: 'teacher', email: 'intruder@school.com', email_verified: true } },
           data: { classId: 'CLASS_1' },
         })
       ).rejects.toThrow(/Only teachers assigned to this class/);
@@ -422,7 +414,7 @@ describe('Storage Quota Calculations (functions/storage_triggers/storageQuota.js
       ]);
 
       const result = await recalculateStorageUsage({
-        auth: { uid: 't1', token: { role: 'teacher' } },
+        auth: { uid: 't1', token: { role: 'teacher', email_verified: true } },
         data: { classId: 'CLASS_1' },
       });
 
@@ -440,7 +432,7 @@ describe('Storage Quota Calculations (functions/storage_triggers/storageQuota.js
       });
 
       const result = await recalculateStorageUsage({
-        auth: { uid: 'prof_id', token: { role: 'guest', email: 'prof@school.com' } },
+        auth: { uid: 'prof_id', token: { role: 'teacher', email: 'prof@school.com', email_verified: true } },
         data: { classId: 'CLASS_1' },
       });
 
@@ -456,7 +448,7 @@ describe('Storage Quota Calculations (functions/storage_triggers/storageQuota.js
       });
 
       const result = await recalculateStorageUsage({
-        auth: { uid: 'prof_uid', token: { role: 'guest' } },
+        auth: { uid: 'prof_uid', token: { role: 'teacher', email_verified: true } },
         data: { classId: 'CLASS_1' },
       });
 

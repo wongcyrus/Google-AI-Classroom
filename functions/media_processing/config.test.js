@@ -18,11 +18,11 @@ describe('media_processing config.js helper unit tests', () => {
     expect(desc.length).toBeGreaterThan(0);
   });
 
-  it('validates passkey sharing whitelist', () => {
+  it('validates passkey sharing whitelist defaults to empty unless env-configured', () => {
     expect(isPasskeySharingWhitelisted(null)).toBe(false);
     expect(isPasskeySharingWhitelisted(123)).toBe(false);
-    expect(isPasskeySharingWhitelisted('cywong@vtc.edu.hk')).toBe(true);
-    expect(isPasskeySharingWhitelisted('t-cywong@stu.vtc.edu.hk')).toBe(true);
+    expect(isPasskeySharingWhitelisted('cywong@vtc.edu.hk')).toBe(false);
+    expect(isPasskeySharingWhitelisted('t-cywong@stu.vtc.edu.hk')).toBe(false);
     expect(isPasskeySharingWhitelisted('stranger@other.com')).toBe(false);
   });
 });

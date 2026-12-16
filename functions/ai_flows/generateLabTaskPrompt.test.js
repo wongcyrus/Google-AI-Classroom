@@ -44,7 +44,7 @@ describe('generateLabTaskPrompt Cloud Function', () => {
 
   it('throws invalid-argument when jobId is missing', async () => {
     await expect(
-      generateLabTaskPrompt.run({ auth: { uid: 'teacher1' }, data: {} })
+      generateLabTaskPrompt.run({ auth: { uid: 'teacher1', token: { role: 'teacher', email_verified: true } }, data: {} })
     ).rejects.toThrow(/jobId/);
   });
 
@@ -56,7 +56,7 @@ describe('generateLabTaskPrompt Cloud Function', () => {
     });
 
     await expect(
-      generateLabTaskPrompt.run({ auth: { uid: 'teacher1' }, data: { jobId: 'MISSING_JOB' } })
+      generateLabTaskPrompt.run({ auth: { uid: 'teacher1', token: { role: 'teacher', email_verified: true } }, data: { jobId: 'MISSING_JOB' } })
     ).rejects.toThrow(/not found/i);
   });
 
@@ -99,7 +99,7 @@ describe('generateLabTaskPrompt Cloud Function', () => {
     });
 
     await expect(
-      generateLabTaskPrompt.run({ auth: { uid: 'teacher1' }, data: { jobId: 'JOB_1' } })
+      generateLabTaskPrompt.run({ auth: { uid: 'teacher1', token: { role: 'teacher', email_verified: true } }, data: { jobId: 'JOB_1' } })
     ).rejects.toThrow(/No completed student video summaries/);
   });
 
@@ -153,7 +153,7 @@ describe('generateLabTaskPrompt Cloud Function', () => {
     });
 
     const result = await generateLabTaskPrompt.run({
-      auth: { uid: 'teacher1' },
+      auth: { uid: 'teacher1', token: { role: 'teacher', email_verified: true } },
       data: { jobId: 'JOB_1', model: 'gemini-3.8-flash' },
     });
 
@@ -229,7 +229,7 @@ describe('generateLabTaskPrompt Cloud Function', () => {
     });
 
     const result = await generateLabTaskPrompt.run({
-      auth: { uid: 'teacher1' },
+      auth: { uid: 'teacher1', token: { role: 'teacher', email_verified: true } },
       data: { jobId: 'JOB_LEGACY' },
     });
 
@@ -269,7 +269,7 @@ describe('generateLabTaskPrompt Cloud Function', () => {
 
     await expect(
       generateLabTaskPrompt.run({
-        auth: { uid: 'teacher1', token: { role: 'teacher' } },
+        auth: { uid: 'teacher1', token: { role: 'teacher', email_verified: true } },
         data: { jobId: 'JOB_OTHER' },
       })
     ).rejects.toThrow(/Only teachers assigned to this class/);
@@ -324,7 +324,7 @@ describe('generateLabTaskPrompt Cloud Function', () => {
 
     await expect(
       generateLabTaskPrompt.run({
-        auth: { uid: 'teacher1' },
+        auth: { uid: 'teacher1', token: { role: 'teacher', email_verified: true } },
         data: { jobId: 'JOB_FULL' },
       })
     ).rejects.toThrow(/Monthly AI quota exceeded/);

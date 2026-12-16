@@ -91,10 +91,10 @@ describe('functions/ai_flows/config.js Suite', () => {
       expect(isPasskeySharingWhitelisted(12345)).toBe(false);
     });
 
-    it('returns true for default whitelisted testing accounts', () => {
-      expect(isPasskeySharingWhitelisted('cywong@vtc.edu.hk')).toBe(true);
-      expect(isPasskeySharingWhitelisted('CYWONG@VTC.EDU.HK')).toBe(true);
-      expect(isPasskeySharingWhitelisted('  t-cywong@stu.vtc.edu.hk  ')).toBe(true);
+    it('defaults to empty whitelist unless configured via env var', () => {
+      expect(isPasskeySharingWhitelisted('cywong@vtc.edu.hk')).toBe(false);
+      expect(isPasskeySharingWhitelisted('CYWONG@VTC.EDU.HK')).toBe(false);
+      expect(isPasskeySharingWhitelisted('  t-cywong@stu.vtc.edu.hk  ')).toBe(false);
     });
 
     it('returns false for non-whitelisted student accounts', () => {

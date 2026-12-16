@@ -3,7 +3,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { execSync } from 'child_process';
+import { execFileSync } from 'child_process';
 import defaultFfmpegPath from 'ffmpeg-static';
 
 const localFfmpegPath = path.join(process.cwd(), 'ffmpeg');
@@ -20,6 +20,25 @@ import { calculateCost, estimateCost, extractUsageTokens } from './cost.js';
 import { logJob } from './jobLogger.js';
 import { checkQuota } from './quotaManagement.js';
 import { assertTeacherInClass } from './authHelpers.js';
+import { assertScopedStoragePath } from './storagePathUtils.js';
+
+const ALLOWED_SUBTITLE_LANGUAGES = new Set([
+  'en', 'zh-Hant', 'zh-Hans', 'yue', 'ja', 'ko', 'es', 'fr', 'de', 'vi', 'th', 'id', 'pt', 'it', 'ar', 'hi',
+]);
+
+function sanitizeTargetLanguages(langs) {
+  if (!Array.isArray(langs)) return ['en', 'zh-Hant', 'zh-Hans'];
+  const valid = langs
+    .map((l) => (typeof l === 'string' ? l.trim() : ''))
+    .filter((l) => ALLOWED_SUBTITLE_LANGUAGES.has(l));
+  const unique = [...new Set(valid)].slice(0, 8);
+  return unique.length > 0 ? unique : ['en', 'zh-Hant', 'zh-Hans'];
+}
+
+function safeExtFromPath(p, fallback = '.webm') {
+  const ext = path.extname(String(p || '')).toLowerCase();
+  return /^\.[a-z0-9]{2,5}$/.test(ext) ? ext : fallback;
+}
 
 const db = getFirestore();
 const storage = getStorage();
@@ -97,8 +116,11 @@ Output: ["Today we will discuss React state and the useState hook.", "Everyone p
  */
 export function getMediaDurationSeconds(filePath) {
   try {
-    const out = execSync(`${ffmpegPath} -i "${filePath}" -f null - 2>&1`).toString();
-    const matches = [...out.matchAll(/time=(\d+):(\d+):(\d+\.\d+)/g)];
+    const out = execFileSync(ffmpegPath, ['-i', filePath, '-f', 'null', '-'], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      encoding: 'utf8',
+    });
+    const matches = [...String(out || '').matchAll(/time=(\d+):(\d+):(\d+\.\d+)/g)];
     if (matches.length > 0) {
       const last = matches[matches.length - 1];
       const hours = parseFloat(last[1]);
@@ -107,7 +129,7 @@ export function getMediaDurationSeconds(filePath) {
       return hours * 3600 + mins * 60 + secs;
     }
   } catch (err) {
-    const out = String(err.stdout || err.stderr || err);
+    const out = String(err.stderr || err.stdout || err);
     const matches = [...out.matchAll(/time=(\d+):(\d+):(\d+\.\d+)/g)];
     if (matches.length > 0) {
       const last = matches[matches.length - 1];
@@ -622,9 +644,10 @@ export async function normalizeLectureAudio({
   let tmpRaw = null;
   let tmpMp3 = null;
   try {
+    assertScopedStoragePath(rawAudioPath, [`recordings/${classId}/`]);
     const tmpDir = os.tmpdir();
-    tmpRaw = path.join(tmpDir, `aud_norm_in_${Date.now()}_${path.basename(rawAudioPath)}`);
-    tmpMp3 = path.join(tmpDir, `aud_norm_out_${Date.now()}_lecture_audio_normalized.mp3`);
+    tmpRaw = path.join(tmpDir, `aud_norm_in_${crypto.randomUUID()}${safeExtFromPath(rawAudioPath, '.webm')}`);
+    tmpMp3 = path.join(tmpDir, `aud_norm_out_${crypto.randomUUID()}.mp3`);
 
     const sourceFile = bucket.file(rawAudioPath);
     if (typeof sourceFile.download === 'function') {
@@ -632,7 +655,7 @@ export async function normalizeLectureAudio({
     }
 
     if (fs.existsSync(tmpRaw) && fs.statSync(tmpRaw).size > 0) {
-      execSync(`${ffmpegPath} -y -i "${tmpRaw}" -vn -c:a libmp3lame -b:a 128k -ar 48000 "${tmpMp3}"`, { stdio: 'ignore' });
+      execFileSync(ffmpegPath, ['-y', '-i', tmpRaw, '-vn', '-c:a', 'libmp3lame', '-b:a', '128k', '-ar', '48000', tmpMp3], { stdio: 'ignore' });
       if (fs.existsSync(tmpMp3) && fs.statSync(tmpMp3).size > 0) {
         const token = crypto.randomUUID();
         await bucket.upload(tmpMp3, {
@@ -688,6 +711,7 @@ export async function ensureIndexedLectureVideo({
   let tmpIndexed = null;
 
   try {
+    assertScopedStoragePath(videoStoragePath, [`recordings/${classId}/`]);
     const videoFile = bucket.file(videoStoragePath);
     const [exists] = await videoFile.exists();
     if (!exists) return videoStoragePath;
@@ -698,13 +722,13 @@ export async function ensureIndexedLectureVideo({
     }
 
     const tmpDir = os.tmpdir();
-    tmpInput = path.join(tmpDir, `raw_${Date.now()}_${path.basename(videoStoragePath)}`);
-    tmpIndexed = path.join(tmpDir, `indexed_${Date.now()}_${path.basename(videoStoragePath)}`);
+    tmpInput = path.join(tmpDir, `raw_${crypto.randomUUID()}.webm`);
+    tmpIndexed = path.join(tmpDir, `indexed_${crypto.randomUUID()}.webm`);
 
     await videoFile.download({ destination: tmpInput });
 
     // Remux container to inject SeekHead, Cues index, and Duration without re-encoding (-c copy)
-    execSync(`${ffmpegPath} -y -i "${tmpInput}" -c copy "${tmpIndexed}"`, { stdio: 'ignore' });
+    execFileSync(ffmpegPath, ['-y', '-i', tmpInput, '-c', 'copy', tmpIndexed], { stdio: 'ignore' });
 
     if (fs.existsSync(tmpIndexed) && fs.statSync(tmpIndexed).size > 0) {
       const durationSec = getMediaDurationSeconds(tmpIndexed);
@@ -829,13 +853,14 @@ export async function handleProcessLectureSubtitles(data = {}, context = {}) {
       };
     }
 
-    const { effectiveStoragePath, transcriptionSource } = resolveEffectiveStoragePath(sessionData, storagePath);
+    const { effectiveStoragePath: rawEffectiveStoragePath, transcriptionSource } = resolveEffectiveStoragePath(sessionData, storagePath);
 
-    if (!effectiveStoragePath) {
+    if (!rawEffectiveStoragePath) {
       throw new HttpsError('invalid-argument', 'No storagePath found for this recording session.');
     }
+    const effectiveStoragePath = assertScopedStoragePath(rawEffectiveStoragePath, [`recordings/${classId}/`]);
 
-    const effectiveTargetLanguages =
+    const rawTargetLanguages =
       (Array.isArray(targetLanguages) && targetLanguages.length > 0)
         ? targetLanguages
         : (Array.isArray(classData.lectureTargetLanguages) && classData.lectureTargetLanguages.length > 0)
@@ -843,6 +868,7 @@ export async function handleProcessLectureSubtitles(data = {}, context = {}) {
           : (Array.isArray(sessionData.targetLanguages) && sessionData.targetLanguages.length > 0)
             ? sessionData.targetLanguages
             : ['en', 'zh-Hant', 'zh-Hans'];
+    const effectiveTargetLanguages = sanitizeTargetLanguages(rawTargetLanguages);
 
     let candidateModel =
       preferredModel ||
@@ -1032,13 +1058,13 @@ export async function handleProcessLectureSubtitles(data = {}, context = {}) {
         const [videoExists] = await videoFile.exists();
         if (videoExists && !effectiveStoragePath.includes('audio')) {
           const tmpDir = os.tmpdir();
-          const tmpVideo = path.join(tmpDir, `vid_${Date.now()}_${path.basename(effectiveStoragePath)}`);
-          const tmpAudio = path.join(tmpDir, `aud_${Date.now()}_lecture_audio.webm`);
+          const tmpVideo = path.join(tmpDir, `vid_${crypto.randomUUID()}${safeExtFromPath(effectiveStoragePath, '.webm')}`);
+          const tmpAudio = path.join(tmpDir, `aud_${crypto.randomUUID()}.webm`);
           await videoFile.download({ destination: tmpVideo });
           try {
-            execSync(`${ffmpegPath} -y -i "${tmpVideo}" -vn -c:a copy "${tmpAudio}"`, { stdio: 'ignore' });
+            execFileSync(ffmpegPath, ['-y', '-i', tmpVideo, '-vn', '-c:a', 'copy', tmpAudio], { stdio: 'ignore' });
           } catch {
-            execSync(`${ffmpegPath} -y -i "${tmpVideo}" -vn -c:a libopus -b:a 64k "${tmpAudio}"`, { stdio: 'ignore' });
+            execFileSync(ffmpegPath, ['-y', '-i', tmpVideo, '-vn', '-c:a', 'libopus', '-b:a', '64k', tmpAudio], { stdio: 'ignore' });
           }
           if (fs.existsSync(tmpAudio) && fs.statSync(tmpAudio).size > 0) {
             const token = crypto.randomUUID();
@@ -1683,21 +1709,29 @@ export async function handleReconcileLectureRecordings({ classId, triggerSubtitl
 
     if (!isCandidate) continue;
 
-    // Check Cloud Storage for video file
+    // Check Cloud Storage for video file (strictly scoped to recordings/{classId}/)
+    const isScopedRec = (p) => {
+      try {
+        assertScopedStoragePath(p, [`recordings/${classId}/`]);
+        return true;
+      } catch {
+        return false;
+      }
+    };
     const possibleVideoPaths = [
       data.storagePath,
       `recordings/${classId}/${sessionId}/lecture.webm`,
       `recordings/${classId}/${sessionId}/lecture.mp4`,
-    ].filter(Boolean);
+    ].filter((p) => Boolean(p) && isScopedRec(p));
 
-    // Check Cloud Storage for audio file
+    // Check Cloud Storage for audio file (strictly scoped to recordings/{classId}/)
     const possibleAudioPaths = [
       data.normalizedAudioStoragePath,
       `recordings/${classId}/${sessionId}/lecture_audio_normalized.mp3`,
       data.audioStoragePath,
       `recordings/${classId}/${sessionId}/lecture_audio.webm`,
       `recordings/${classId}/${sessionId}/lecture_audio.m4a`,
-    ].filter(Boolean);
+    ].filter((p) => Boolean(p) && isScopedRec(p));
 
     let videoFile = null;
     let videoPath = null;

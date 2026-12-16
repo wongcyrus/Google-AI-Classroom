@@ -3,6 +3,18 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 vi.mock('./firebase.js', () => ({}));
 vi.mock('./config.js', () => ({ FUNCTION_REGION: 'us-central1' }));
 
+const mockGetUser = vi.fn().mockResolvedValue({
+  uid: 'teacher_1',
+  email: 'teacher@school.edu',
+  emailVerified: true,
+  customClaims: { role: 'teacher' },
+});
+vi.mock('firebase-admin/auth', () => ({
+  getAuth: () => ({
+    getUser: mockGetUser,
+  }),
+}));
+
 const mockSave = vi.fn().mockResolvedValue();
 const mockGetSignedUrl = vi.fn().mockResolvedValue(['https://signedurl.local/report.docx']);
 
@@ -34,7 +46,11 @@ vi.mock('firebase-admin/firestore', () => {
       doc: vi.fn(() => ({
         get: vi.fn().mockResolvedValue({
           exists: true,
-          data: () => mockFirestoreState.classData || { name: 'CS101 Final Exam' },
+          data: () => mockFirestoreState.classData || {
+            name: 'CS101 Final Exam',
+            teachers: { teacher_1: 'teacher@school.edu' },
+            teacherEmails: ['teacher@school.edu'],
+          },
         }),
       })),
       collection: vi.fn((collPath) => {
@@ -170,6 +186,8 @@ describe('processReportJob Cloud Function Logic', () => {
     const { processReportJob } = await import('./processReportJob.js');
     mockFirestoreState.classData = {
       name: 'Exam Class',
+      teachers: { teacher_1: 'teacher@school.edu' },
+      teacherEmails: ['teacher@school.edu'],
       students: { s1: 's1@stu.vtc.edu.hk' },
     };
     mockFirestoreState.subIrregs = [

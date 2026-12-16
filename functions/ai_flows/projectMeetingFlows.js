@@ -15,6 +15,7 @@ import { calculateCost, estimateCost, extractUsageTokens } from './cost.js';
 import { logJob } from './jobLogger.js';
 import { checkQuota } from './quotaManagement.js';
 import { isAdminCaller, isTeacherInClassData, isStudentInClassData } from './authHelpers.js';
+import { assertScopedStoragePath } from './storagePathUtils.js';
 
 const db = getFirestore();
 const storage = getStorage();
@@ -1023,29 +1024,18 @@ export async function handleAnalyzeProjectMeeting({
 
     for (let i = 0; i < rawClips.length; i++) {
       const clip = rawClips[i];
-      let storagePath = (clip.storagePath || clip.audioStoragePath || '').trim();
-      if (storagePath.startsWith('http://') || storagePath.startsWith('https://')) {
-        const match = storagePath.match(/\/o\/([^?#]+)/);
-        if (match) {
-          storagePath = decodeURIComponent(match[1]);
-        }
-      }
-      if (!storagePath && (clip.downloadUrl || clip.audioDownloadUrl)) {
-        const dl = (clip.downloadUrl || clip.audioDownloadUrl).trim();
-        const match = dl.match(/\/o\/([^?#]+)/);
-        if (match) {
-          storagePath = decodeURIComponent(match[1]);
-        }
-      }
-      if (!storagePath) continue;
+      const rawClipPath = (clip.storagePath || clip.audioStoragePath || clip.downloadUrl || clip.audioDownloadUrl || '').trim();
+      if (!rawClipPath) continue;
 
-      const gsUri = storagePath.startsWith('gs://')
-        ? storagePath
-        : `gs://${bucketName}/${storagePath.replace(/^\/+/, '')}`;
-      const contentType = resolveAudioMimeType(storagePath, clip.audioMimeType || clip.mimeType);
+      const cleanStoragePath = assertScopedStoragePath(
+        rawClipPath,
+        [`projectMeetings/${classId}/`],
+        { bucketName, label: 'meeting audio path' }
+      );
+      const gsUri = `gs://${bucketName}/${cleanStoragePath}`;
+      const contentType = resolveAudioMimeType(cleanStoragePath, clip.audioMimeType || clip.mimeType);
 
       // Check audio file size in storage: skip 0-byte or corrupted clips to prevent Vertex AI decoding failures
-      const cleanStoragePath = storagePath.replace(/^gs:\/\/[^/]+\//, '').replace(/^\/+/, '');
       let fileSize = -1;
       try {
         const [meta] = await storage.bucket(bucketName).file(cleanStoragePath).getMetadata();
@@ -1218,18 +1208,21 @@ If a speaker states their name or is addressed by name, include their name next 
     );
     for (let v = 0; v < mobileDemoClips.length; v++) {
       const vClip = mobileDemoClips[v];
-      let vPath = (vClip.storagePath || '').trim();
-      if (vPath.startsWith('http://') || vPath.startsWith('https://')) {
-        const match = vPath.match(/\/o\/([^?#]+)/);
-        if (match) vPath = decodeURIComponent(match[1]);
-      }
-      if (!vPath && vClip.downloadUrl) {
-        const match = vClip.downloadUrl.match(/\/o\/([^?#]+)/);
-        if (match) vPath = decodeURIComponent(match[1]);
-      }
-      if (!vPath) continue;
+      const rawVPath = (vClip.storagePath || vClip.downloadUrl || '').trim();
+      if (!rawVPath) continue;
 
-      const vGsUri = vPath.startsWith('gs://') ? vPath : `gs://${bucketName}/${vPath.replace(/^\/+/, '')}`;
+      let vPath;
+      try {
+        vPath = assertScopedStoragePath(rawVPath, [`projectMeetings/${classId}/`], {
+          bucketName,
+          label: 'demo video path',
+        });
+      } catch (pathErr) {
+        console.warn('[analyzeProjectMeeting] Rejected out-of-scope demo video path:', pathErr.message);
+        continue;
+      }
+
+      const vGsUri = `gs://${bucketName}/${vPath}`;
       const vContentType = vClip.mimeType?.includes('mp4') ? 'video/mp4' : 'video/webm';
       const vPrompt = `Transcribe any speech or spoken dialogue during this live project demonstration video clip (${vClip.label || `Demo ${v + 1}`}) verbatim with speaker diarization and [MM:SS] timestamps. If no speech is present, reply with [Demonstration without speech].`;
 
@@ -1427,34 +1420,30 @@ Respond strictly with valid JSON matching this exact structure:
 
     const reasoningMediaParts = [];
     for (const photo of meetingPhotos.slice(0, 8)) {
-      let pPath = (photo.storagePath || '').trim();
-      if (pPath.startsWith('http://') || pPath.startsWith('https://')) {
-        const match = pPath.match(/\/o\/([^?#]+)/);
-        if (match) pPath = decodeURIComponent(match[1]);
-      }
-      if (!pPath && photo.downloadUrl) {
-        const match = photo.downloadUrl.match(/\/o\/([^?#]+)/);
-        if (match) pPath = decodeURIComponent(match[1]);
-      }
-      if (pPath) {
-        const pGsUri = pPath.startsWith('gs://') ? pPath : `gs://${bucketName}/${pPath.replace(/^\/+/, '')}`;
-        reasoningMediaParts.push({ media: { url: pGsUri, contentType: 'image/jpeg' } });
+      const rawPPath = (photo.storagePath || photo.downloadUrl || '').trim();
+      if (!rawPPath) continue;
+      try {
+        const pPath = assertScopedStoragePath(rawPPath, [`projectMeetings/${classId}/`], {
+          bucketName,
+          label: 'meeting photo path',
+        });
+        reasoningMediaParts.push({ media: { url: `gs://${bucketName}/${pPath}`, contentType: 'image/jpeg' } });
+      } catch (pathErr) {
+        console.warn('[analyzeProjectMeeting] Rejected out-of-scope photo path:', pathErr.message);
       }
     }
     for (const vClip of mobileDemoClips.slice(0, 3)) {
-      let vPath = (vClip.storagePath || '').trim();
-      if (vPath.startsWith('http://') || vPath.startsWith('https://')) {
-        const match = vPath.match(/\/o\/([^?#]+)/);
-        if (match) vPath = decodeURIComponent(match[1]);
-      }
-      if (!vPath && vClip.downloadUrl) {
-        const match = vClip.downloadUrl.match(/\/o\/([^?#]+)/);
-        if (match) vPath = decodeURIComponent(match[1]);
-      }
-      if (vPath) {
-        const vGsUri = vPath.startsWith('gs://') ? vPath : `gs://${bucketName}/${vPath.replace(/^\/+/, '')}`;
+      const rawVPath = (vClip.storagePath || vClip.downloadUrl || '').trim();
+      if (!rawVPath) continue;
+      try {
+        const vPath = assertScopedStoragePath(rawVPath, [`projectMeetings/${classId}/`], {
+          bucketName,
+          label: 'demo video path',
+        });
         const vContentType = vClip.mimeType?.includes('mp4') ? 'video/mp4' : 'video/webm';
-        reasoningMediaParts.push({ media: { url: vGsUri, contentType: vContentType } });
+        reasoningMediaParts.push({ media: { url: `gs://${bucketName}/${vPath}`, contentType: vContentType } });
+      } catch (pathErr) {
+        console.warn('[analyzeProjectMeeting] Rejected out-of-scope demo clip path:', pathErr.message);
       }
     }
 
@@ -1693,6 +1682,38 @@ export const analyzeProjectMeeting = onCall(
   }
 );
 
+const escapeHtml = (str = '') =>
+  String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
+function sanitizePortalUrl(rawUrl, fallback = 'https://it114115-2627.web.app') {
+  if (typeof rawUrl !== 'string' || !rawUrl.trim()) return fallback;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return fallback;
+    const host = parsed.hostname.toLowerCase();
+    const customDomains = (process.env.CUSTOM_DOMAINS || process.env.VITE_CUSTOM_DOMAINS || '')
+      .split(',')
+      .map((d) => d.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, ''))
+      .filter(Boolean);
+    const allowedHosts = new Set([
+      'it114115-2627.web.app',
+      'it114115-2627.firebaseapp.com',
+      'it114115-dev-2026.web.app',
+      'it114115-dev-2026.firebaseapp.com',
+      ...customDomains,
+    ]);
+    if (!allowedHosts.has(host)) return fallback;
+    return parsed.origin;
+  } catch {
+    return fallback;
+  }
+}
+
 /**
  * Generates an accessible, responsive HTML email report for a student's supervision meeting.
  */
@@ -1705,18 +1726,22 @@ export function generateMeetingEmailHtml({
   portalUrl = 'https://it114115-2627.web.app',
   customNote = '',
 }) {
-  const weekNum = meeting?.weekNumber || 1;
-  const title = meeting?.title || 'Supervision Meeting';
-  const meetingDateStr = meeting?.meetingDate
-    ? new Date(meeting.meetingDate).toLocaleString('en-US', {
-        dateStyle: 'full',
-        timeStyle: 'short',
-      })
-    : 'Recent';
-  const supervisor = meeting?.supervisorName || meeting?.supervisorEmail || 'Supervisor';
-  const groupName = group?.name || 'Project Group';
-  const topic = group?.projectTopic || 'Capstone Project';
-  const studentName = student?.name || student?.email || 'Student';
+  const safePortalUrl = sanitizePortalUrl(portalUrl);
+  const weekNum = Number(meeting?.weekNumber) || 1;
+  const title = escapeHtml(meeting?.title || 'Supervision Meeting');
+  const meetingDateStr = escapeHtml(
+    meeting?.meetingDate
+      ? new Date(meeting.meetingDate).toLocaleString('en-US', {
+          dateStyle: 'full',
+          timeStyle: 'short',
+        })
+      : 'Recent'
+  );
+  const supervisor = escapeHtml(meeting?.supervisorName || meeting?.supervisorEmail || 'Supervisor');
+  const groupName = escapeHtml(group?.name || 'Project Group');
+  const topic = escapeHtml(group?.projectTopic || 'Capstone Project');
+  const studentName = escapeHtml(student?.name || student?.email || 'Student');
+  const safeCustomNote = customNote ? escapeHtml(customNote) : '';
 
   const attStatus = attendance?.status || 'pending';
   const attLabel =
@@ -1747,14 +1772,16 @@ export function generateMeetingEmailHtml({
   const realScore = contribution?.realWorkScore;
   const logScore = contribution?.logQualityScore ?? contribution?.weeklyLogScore;
   const feedback = contribution?.weeklyFeedback || contribution?.supervisorFeedback;
-  const challengeQs = Array.isArray(contribution?.challengeQuestions) ? contribution.challengeQuestions : [];
+  const safeFeedback = feedback ? escapeHtml(feedback) : '';
+  const challengeQs = Array.isArray(contribution?.challengeQuestions) ? contribution.challengeQuestions.map((q) => escapeHtml(q)) : [];
   const workDone = Array.isArray(contribution?.workCompleted || contribution?.workDone || contribution?.verifiedTasks)
-    ? (contribution.workCompleted || contribution.workDone || contribution.verifiedTasks)
+    ? (contribution.workCompleted || contribution.workDone || contribution.verifiedTasks).map((w) => escapeHtml(w))
     : [];
   const actionItems = Array.isArray(contribution?.actionItemsNextWeek || contribution?.actionItems)
-    ? (contribution.actionItemsNextWeek || contribution.actionItems)
+    ? (contribution.actionItemsNextWeek || contribution.actionItems).map((a) => escapeHtml(a))
     : [];
   const groupFeedback = meeting?.keyInsights?.weeklyGroupFeedback;
+  const safeGroupFeedback = groupFeedback ? escapeHtml(groupFeedback) : '';
 
   return `<!DOCTYPE html>
 <html>
@@ -1792,19 +1819,19 @@ export function generateMeetingEmailHtml({
       <p>Hello <strong>${studentName}</strong>,</p>
       <p>Here is your official supervision meeting record and personalized feedback from <strong>${supervisor}</strong> for Week ${weekNum} (${meetingDateStr}).</p>
 
-      ${customNote ? `
+      ${safeCustomNote ? `
       <div style="background: #f0fdf4; border: 1.5px solid #86efac; border-radius: 8px; padding: 14px 16px; margin-bottom: 16px;">
         <div style="font-weight: 700; color: #166534; font-size: 0.92rem; margin-bottom: 4px;">👨‍🏫 Supervisor Note for Week ${weekNum}:</div>
-        <div style="color: #14532d; font-size: 0.88rem; white-space: pre-wrap;">${customNote}</div>
+        <div style="color: #14532d; font-size: 0.88rem; white-space: pre-wrap;">${safeCustomNote}</div>
       </div>` : ''}
 
       <div class="card">
         <h3 style="margin: 0 0 10px; font-size: 1rem; color: #0f172a;">📊 Weekly Evaluation &amp; Scores</h3>
         <div>
-          ${realScore !== undefined && realScore !== null ? `<span class="score-badge">🛠️ Real Work Score: ${realScore}/10</span>` : ''}
-          ${logScore !== undefined && logScore !== null ? `<span class="score-badge">📄 Log Quality Score: ${logScore}/10</span>` : ''}
+          ${realScore !== undefined && realScore !== null ? `<span class="score-badge">🛠️ Real Work Score: ${escapeHtml(realScore)}/10</span>` : ''}
+          ${logScore !== undefined && logScore !== null ? `<span class="score-badge">📄 Log Quality Score: ${escapeHtml(logScore)}/10</span>` : ''}
         </div>
-        ${feedback ? `<div class="feedback-quote"><strong>💬 Supervisor Feedback:</strong><br>&ldquo;${feedback}&rdquo;</div>` : ''}
+        ${safeFeedback ? `<div class="feedback-quote"><strong>💬 Supervisor Feedback:</strong><br>&ldquo;${safeFeedback}&rdquo;</div>` : ''}
       </div>
 
       ${challengeQs.length > 0 ? `
@@ -1831,14 +1858,14 @@ export function generateMeetingEmailHtml({
         </ul>
       </div>` : ''}
 
-      ${groupFeedback ? `
+      ${safeGroupFeedback ? `
       <div class="card">
         <h3 style="margin: 0 0 8px; font-size: 0.95rem; color: #0f172a;">👥 Overall Group Feedback</h3>
-        <p style="margin: 0; color: #334155;">${groupFeedback}</p>
+        <p style="margin: 0; color: #334155;">${safeGroupFeedback}</p>
       </div>` : ''}
 
       <div style="text-align: center;">
-        <a href="${portalUrl}/student/records" class="btn" target="_blank">
+        <a href="${safePortalUrl}/student/records" class="btn" target="_blank">
           🎧 View Audio Clips &amp; Full Records on Portal
         </a>
       </div>
@@ -1957,13 +1984,14 @@ export async function handleEmailProjectMeetingReport({
         (student.uid && (c.studentUid === student.uid || c.uid === student.uid))
     );
 
+    const safePortalUrl = sanitizePortalUrl(portalUrl);
     const html = generateMeetingEmailHtml({
       meeting: meetingData,
       group: groupData,
       student,
       attendance: att,
       contribution: contrib,
-      portalUrl,
+      portalUrl: safePortalUrl,
       customNote,
     });
 
@@ -1977,7 +2005,7 @@ export async function handleEmailProjectMeetingReport({
         to: student.email,
         subject,
         html,
-        text: `Week ${weekNum} Meeting Report for ${student.name || student.email}. Please view on portal: ${portalUrl}/student/records`,
+        text: `Week ${weekNum} Meeting Report for ${student.name || student.email}. Please view on portal: ${safePortalUrl}/student/records`,
       });
 
       deliveredRecipients.push({

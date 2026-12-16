@@ -94,7 +94,7 @@ describe('mergeLectureRecordings Cloud Function', () => {
     });
     await expect(
       executeMergeLectureRecordings(
-        { classId: 'CLASS-1', auth: { uid: 'student-intruder', token: { email: 'student@stu.vtc.edu.hk' } } },
+        { classId: 'CLASS-1', auth: { uid: 'student-intruder', token: { role: 'student', email: 'student@stu.vtc.edu.hk', email_verified: true } } },
         { db }
       )
     ).rejects.toThrow(/Only teachers of this class can merge lecture recordings/);
@@ -106,7 +106,7 @@ describe('mergeLectureRecordings Cloud Function', () => {
     });
     await expect(
       executeMergeLectureRecordings(
-        { classId: 'CLASS-1', auth: { uid: 'other-teacher', token: { role: 'teacher', email: 'other@vtc.edu.hk' } } },
+        { classId: 'CLASS-1', auth: { uid: 'other-teacher', token: { role: 'teacher', email: 'other@vtc.edu.hk', email_verified: true } } },
         { db }
       )
     ).rejects.toThrow(/Only teachers of this class can merge lecture recordings/);
@@ -117,7 +117,7 @@ describe('mergeLectureRecordings Cloud Function', () => {
       recordings: [],
     });
     const result = await executeMergeLectureRecordings(
-      { classId: 'CLASS-1', sessionGroupId: 'grp_1', auth: { uid: 'teacher-1' } },
+      { classId: 'CLASS-1', sessionGroupId: 'grp_1', auth: { uid: 'teacher-1', token: { role: 'teacher', email: 'teacher@vtc.edu.hk', email_verified: true } } },
       { db }
     );
     expect(result.success).toBe(false);
@@ -131,7 +131,7 @@ describe('mergeLectureRecordings Cloud Function', () => {
       ],
     });
     const result = await executeMergeLectureRecordings(
-      { classId: 'CLASS-1', sessionGroupId: 'grp_1', auth: { uid: 'teacher-1' } },
+      { classId: 'CLASS-1', sessionGroupId: 'grp_1', auth: { uid: 'teacher-1', token: { role: 'teacher', email: 'teacher@vtc.edu.hk', email_verified: true } } },
       { db }
     );
     expect(result.success).toBe(false);
@@ -166,7 +166,7 @@ describe('mergeLectureRecordings Cloud Function', () => {
         classId: 'CLASS-1',
         recordingIds: ['rec_1', 'rec_2'],
         customTitle: 'Combined Full Lecture',
-        auth: { uid: 'teacher-1', token: { email: 'teacher@vtc.edu.hk' } },
+        auth: { uid: 'teacher-1', token: { role: 'teacher', email: 'teacher@vtc.edu.hk', email_verified: true } },
       },
       { db, storage, durationProber, ffmpegRunner }
     );
@@ -213,7 +213,7 @@ describe('mergeLectureRecordings Cloud Function', () => {
       {
         classId: 'CLASS-1',
         recordingIds: ['rec_1', 'rec_2', 'rec_3_interrupted'],
-        auth: { uid: 'teacher-1', token: { email: 'teacher@vtc.edu.hk' } },
+        auth: { uid: 'teacher-1', token: { role: 'teacher', email: 'teacher@vtc.edu.hk', email_verified: true } },
       },
       { db, storage, durationProber, ffmpegRunner }
     );
@@ -245,7 +245,7 @@ describe('mergeLectureRecordings Cloud Function', () => {
       {
         classId: 'CLASS-1',
         recordingIds: ['rec_1', 'rec_interrupted'],
-        auth: { uid: 'teacher-1', token: { email: 'teacher@vtc.edu.hk' } },
+        auth: { uid: 'teacher-1', token: { role: 'teacher', email: 'teacher@vtc.edu.hk', email_verified: true } },
       },
       { db }
     );
@@ -283,7 +283,7 @@ describe('mergeLectureRecordings Cloud Function', () => {
       {
         classId: 'CLASS-1',
         recordingIds: ['rec_part1', 'rec_part2'],
-        auth: { uid: 'teacher-1', token: { email: 'teacher@vtc.edu.hk' } },
+        auth: { uid: 'teacher-1', token: { role: 'teacher', email: 'teacher@vtc.edu.hk', email_verified: true } },
       },
       { db, storage, durationProber, ffmpegRunner }
     );
@@ -315,7 +315,7 @@ describe('mergeLectureRecordings Cloud Function', () => {
       {
         classId: 'CLASS-1',
         recordingIds: ['rec_1', 'rec_2'],
-        auth: { uid: 'teacher-1', token: { email: 'teacher@vtc.edu.hk' } },
+        auth: { uid: 'teacher-1', token: { role: 'teacher', email: 'teacher@vtc.edu.hk', email_verified: true } },
       },
       { db }
     );
@@ -364,7 +364,7 @@ describe('mergeLectureRecordings Cloud Function', () => {
       {
         classId: 'CLASS-1',
         recordingIds: ['rec_a', 'rec_b'],
-        auth: { uid: 'teacher-1', token: { email: 'teacher@vtc.edu.hk' } },
+        auth: { uid: 'teacher-1', token: { role: 'teacher', email: 'teacher@vtc.edu.hk', email_verified: true } },
       },
       { db, storage, durationProber, ffmpegRunner }
     );
@@ -414,7 +414,7 @@ describe('mergeLectureRecordings Cloud Function', () => {
         {
           classId: 'CLASS-1',
           recordingIds: ['rec_fail_1', 'rec_fail_2'],
-          auth: { uid: 'teacher-1', token: { email: 'teacher@vtc.edu.hk' } },
+          auth: { uid: 'teacher-1', token: { role: 'teacher', email: 'teacher@vtc.edu.hk', email_verified: true } },
         },
         { db, storage, ffmpegRunner }
       )
@@ -462,7 +462,7 @@ describe('mergeLectureRecordings Cloud Function', () => {
         {
           classId: 'CLASS-1',
           recordingIds: ['rec_chk_1', 'rec_chk_2'],
-          auth: { uid: 'teacher-1', token: { email: 'teacher@vtc.edu.hk' } },
+          auth: { uid: 'teacher-1', token: { role: 'teacher', email: 'teacher@vtc.edu.hk', email_verified: true } },
         },
         { db, storage, durationProber, ffmpegRunner }
       )
@@ -510,7 +510,7 @@ describe('mergeLectureRecordings Cloud Function', () => {
         {
           classId: 'CLASS-1',
           recordingIds: ['rec_chk_1', 'rec_chk_2'],
-          auth: { uid: 'teacher-1', token: { email: 'teacher@vtc.edu.hk' } },
+          auth: { uid: 'teacher-1', token: { role: 'teacher', email: 'teacher@vtc.edu.hk', email_verified: true } },
         },
         { db, storage, durationProber, ffmpegRunner }
       )
@@ -577,7 +577,7 @@ describe('mergeLectureRecordings Cloud Function', () => {
       {
         classId: 'CLASS-1',
         recordingIds: ['rec_exam_1', 'rec_exam_2'],
-        auth: { uid: 'teacher-1', token: { email: 'teacher@vtc.edu.hk' } },
+        auth: { uid: 'teacher-1', token: { role: 'teacher', email: 'teacher@vtc.edu.hk', email_verified: true } },
       },
       { db, storage, durationProber, ffmpegRunner }
     );
@@ -626,7 +626,7 @@ describe('mergeLectureRecordings Cloud Function', () => {
       {
         classId: 'CLASS-1',
         recordingIds: ['rec_sub_1', 'rec_sub_2'],
-        auth: { uid: 'teacher-1', token: { email: 'teacher@vtc.edu.hk' } },
+        auth: { uid: 'teacher-1', token: { role: 'teacher', email: 'teacher@vtc.edu.hk', email_verified: true } },
       },
       { db, storage, durationProber, ffmpegRunner }
     );
@@ -669,7 +669,7 @@ describe('mergeLectureRecordings Cloud Function', () => {
       {
         classId: 'CLASS-1',
         recordingIds: ['rec_fb_1', 'rec_fb_2'],
-        auth: { uid: 'teacher-1', token: { email: 'teacher@vtc.edu.hk' } },
+        auth: { uid: 'teacher-1', token: { role: 'teacher', email: 'teacher@vtc.edu.hk', email_verified: true } },
       },
       { db, storage, durationProber, ffmpegRunner }
     );
@@ -707,7 +707,7 @@ describe('mergeLectureRecordings Cloud Function', () => {
       {
         classId: 'CLASS-1',
         recordingIds: ['rec_noaudio_1', 'rec_noaudio_2'],
-        auth: { uid: 'teacher-1', token: { email: 'teacher@vtc.edu.hk' } },
+        auth: { uid: 'teacher-1', token: { role: 'teacher', email: 'teacher@vtc.edu.hk', email_verified: true } },
       },
       { db, storage, durationProber, ffmpegRunner, audioChecker }
     );
@@ -748,7 +748,7 @@ describe('mergeLectureRecordings Cloud Function', () => {
       {
         classId: 'CLASS-1',
         recordingIds: ['rec_with_audio_1', 'rec_muted_2'],
-        auth: { uid: 'teacher-1', token: { email: 'teacher@vtc.edu.hk' } },
+        auth: { uid: 'teacher-1', token: { role: 'teacher', email: 'teacher@vtc.edu.hk', email_verified: true } },
       },
       { db, storage, durationProber, ffmpegRunner, audioChecker }
     );
@@ -813,7 +813,7 @@ describe('mergeLectureRecordings Cloud Function', () => {
         classId: 'CLASS-1',
         recordingIds: ['rec_seg_1', 'rec_seg_2'],
         sessionGroupId: 'grp_1',
-        auth: { uid: 'teacher-1', token: { email: 'teacher@vtc.edu.hk' } },
+        auth: { uid: 'teacher-1', token: { role: 'teacher', email: 'teacher@vtc.edu.hk', email_verified: true } },
       },
       { db, storage, durationProber, ffmpegRunner }
     );
@@ -855,7 +855,7 @@ describe('mergeLectureRecordings Cloud Function', () => {
       await expect(
         handler({
           data: { classId: 'non-existent' },
-          auth: { uid: 'teacher-1', token: { role: 'teacher', email: 'teacher@vtc.edu.hk' } },
+          auth: { uid: 'teacher-1', token: { role: 'teacher', email: 'teacher@vtc.edu.hk', email_verified: true } },
         })
       ).rejects.toThrow();
     });
@@ -904,7 +904,7 @@ describe('mergeLectureRecordings Cloud Function', () => {
       const result = await executeMergeLectureRecordings({
         classId: 'CLASS-1',
         sessionGroupId: 'grp_1',
-        auth: { uid: 'teacher-1', token: { email: 'teacher@vtc.edu.hk' } },
+        auth: { uid: 'teacher-1', token: { role: 'teacher', email: 'teacher@vtc.edu.hk', email_verified: true } },
       }, { db });
       expect(result.success).toBe(false);
       expect(result.reason).toBe('insufficient_clips');
@@ -913,13 +913,13 @@ describe('mergeLectureRecordings Cloud Function', () => {
     it('returns single_valid_clip when only 1 valid clip and no crashes occurred', async () => {
       const db = createMockDb({
         recordings: [
-          { id: 'rec_single', status: 'ready', storagePath: 'recordings/c1/s1/lecture.webm', videoUrl: 'https://v', startedAt: { toMillis: () => 1000 } },
+          { id: 'rec_single', status: 'ready', storagePath: 'recordings/CLASS-1/s1/lecture.webm', videoUrl: 'https://v', startedAt: { toMillis: () => 1000 } },
         ],
       });
       const result = await executeMergeLectureRecordings({
         classId: 'CLASS-1',
         sessionGroupId: 'grp_1',
-        auth: { uid: 'teacher-1', token: { email: 'teacher@vtc.edu.hk' } },
+        auth: { uid: 'teacher-1', token: { role: 'teacher', email: 'teacher@vtc.edu.hk', email_verified: true } },
       }, { db });
       expect(result.success).toBe(false);
       expect(result.reason).toBe('single_valid_clip');
@@ -928,14 +928,14 @@ describe('mergeLectureRecordings Cloud Function', () => {
     it('preserves surviving clip when 1 valid clip and 1 crashed clip exist', async () => {
       const db = createMockDb({
         recordings: [
-          { id: 'rec_survivor', status: 'ready', storagePath: 'recordings/c1/s1/lecture.webm', videoUrl: 'https://v', startedAt: { toMillis: () => 2000 }, durationSeconds: 60 },
+          { id: 'rec_survivor', status: 'ready', storagePath: 'recordings/CLASS-1/s1/lecture.webm', videoUrl: 'https://v', startedAt: { toMillis: () => 2000 }, durationSeconds: 60 },
           { id: 'rec_crashed', status: 'recording', startedAt: { toMillis: () => 1000 } },
         ],
       });
       const result = await executeMergeLectureRecordings({
         classId: 'CLASS-1',
         sessionGroupId: 'grp_1',
-        auth: { uid: 'teacher-1', token: { email: 'teacher@vtc.edu.hk' } },
+        auth: { uid: 'teacher-1', token: { role: 'teacher', email: 'teacher@vtc.edu.hk', email_verified: true } },
       }, { db });
       expect(result.success).toBe(true);
       expect(result.combinedSessionId).toBe('rec_survivor');
@@ -945,14 +945,14 @@ describe('mergeLectureRecordings Cloud Function', () => {
     it('returns already_merged when all clips were already merged into the same session', async () => {
       const db = createMockDb({
         recordings: [
-          { id: 'rec_m1', status: 'ready', storagePath: 'recordings/c1/s1/lecture.webm', videoUrl: 'https://v', startedAt: { toMillis: () => 1000 }, mergedIntoSessionId: 'sess_prev' },
-          { id: 'rec_m2', status: 'ready', storagePath: 'recordings/c1/s2/lecture.webm', videoUrl: 'https://v', startedAt: { toMillis: () => 2000 }, mergedIntoSessionId: 'sess_prev' },
+          { id: 'rec_m1', status: 'ready', storagePath: 'recordings/CLASS-1/s1/lecture.webm', videoUrl: 'https://v', startedAt: { toMillis: () => 1000 }, mergedIntoSessionId: 'sess_prev' },
+          { id: 'rec_m2', status: 'ready', storagePath: 'recordings/CLASS-1/s2/lecture.webm', videoUrl: 'https://v', startedAt: { toMillis: () => 2000 }, mergedIntoSessionId: 'sess_prev' },
         ],
       });
       const result = await executeMergeLectureRecordings({
         classId: 'CLASS-1',
         sessionGroupId: 'grp_1',
-        auth: { uid: 'teacher-1', token: { email: 'teacher@vtc.edu.hk' } },
+        auth: { uid: 'teacher-1', token: { role: 'teacher', email: 'teacher@vtc.edu.hk', email_verified: true } },
       }, { db });
       expect(result.success).toBe(true);
       expect(result.alreadyMerged).toBe(true);
@@ -1033,7 +1033,7 @@ describe('mergeLectureRecordings Cloud Function', () => {
         {
           classId: 'CLASS-1',
           recordingIds: ['rec_nested_1', 'rec_nested_2'],
-          auth: { uid: 'teacher-1', token: { email: 'teacher@vtc.edu.hk' } },
+          auth: { uid: 'teacher-1', token: { role: 'teacher', email: 'teacher@vtc.edu.hk', email_verified: true } },
         },
         { db, storage, durationProber, ffmpegRunner }
       );
@@ -1056,7 +1056,7 @@ describe('mergeLectureRecordings Cloud Function', () => {
           {
             classId: 'CLASS-1',
             recordingIds: ['rec_nested_1', 'rec_nested_2'],
-            auth: { uid: 'teacher-1', token: { email: 'teacher@vtc.edu.hk' } },
+            auth: { uid: 'teacher-1', token: { role: 'teacher', email: 'teacher@vtc.edu.hk', email_verified: true } },
           },
           { db, storage: badStorageMissing, durationProber, ffmpegRunner: vi.fn().mockResolvedValue() }
         )
@@ -1079,7 +1079,7 @@ describe('mergeLectureRecordings Cloud Function', () => {
           {
             classId: 'CLASS-1',
             recordingIds: ['rec_nested_1', 'rec_nested_2'],
-            auth: { uid: 'teacher-1', token: { email: 'teacher@vtc.edu.hk' } },
+            auth: { uid: 'teacher-1', token: { role: 'teacher', email: 'teacher@vtc.edu.hk', email_verified: true } },
           },
           { db, storage: badStorageSmall, durationProber, ffmpegRunner: vi.fn().mockResolvedValue() }
         )

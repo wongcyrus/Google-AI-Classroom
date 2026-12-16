@@ -330,9 +330,11 @@ describe('processVideoJob Cloud Function Execution', () => {
       expect.objectContaining({
         status: 'failed',
         error: expect.stringContaining('ffmpeg failed to process video'),
-        ffmpegError: 'Corrupt frames',
       })
     );
+    const failedUpdateCall = mockJobUpdate.mock.calls.find(([payload]) => payload?.status === 'failed')?.[0];
+    expect(failedUpdateCall?.ffmpegError).toBeUndefined();
+    expect(failedUpdateCall?.errorStack).toBeUndefined();
     expect(mockBatchDelete).not.toHaveBeenCalled();
     setFfmpegShouldFail(false);
   });
@@ -390,9 +392,11 @@ describe('processVideoJob Cloud Function Execution', () => {
       expect.objectContaining({
         status: 'failed',
         error: 'Storage download network timeout',
-        ffmpegError: expect.stringContaining('No specific ffmpeg stderr was captured'),
       })
     );
+    const failedDlCall = mockJobUpdate.mock.calls.find(([payload]) => payload?.status === 'failed')?.[0];
+    expect(failedDlCall?.ffmpegError).toBeUndefined();
+    expect(failedDlCall?.errorStack).toBeUndefined();
   });
 
   it('purges unflagged routine screenshots when purgeScreenshotsAfterVideoCombine is enabled, while preserving flagged/irregularity evidence', async () => {

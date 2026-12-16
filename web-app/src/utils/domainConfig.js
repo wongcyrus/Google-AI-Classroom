@@ -21,8 +21,8 @@ export const TEACHER_USERNAME_REGEX = import.meta.env.VITE_TEACHER_USERNAME_REGE
 
 export const DEFAULT_TO_STUDENT = import.meta.env.VITE_DEFAULT_TO_STUDENT !== 'false';
 
-// Whitelist of accounts permitted to share physical smartphone passkeys across roles or self-unlink for testing
-export const PASSKEY_DEVICE_SHARING_WHITELIST = (import.meta.env.VITE_PASSKEY_DEVICE_SHARING_WHITELIST || 'cywong@vtc.edu.hk,t-cywong@stu.vtc.edu.hk')
+// Whitelist of accounts permitted to share physical smartphone passkeys across roles or self-unlink for testing (configure via env var)
+export const PASSKEY_DEVICE_SHARING_WHITELIST = (import.meta.env.VITE_PASSKEY_DEVICE_SHARING_WHITELIST || '')
   .split(',')
   .map(d => d.trim().toLowerCase())
   .filter(Boolean);
@@ -98,13 +98,14 @@ export function deriveRoleFromEmail(email) {
 
   if (!isStudentDom && !isTeacherDom) return null;
 
-  // 1. Username Regex check takes precedence if configured
-  if (isStudentUsername(username)) return 'student';
-  if (isTeacherUsername(username)) return 'teacher';
-
-  // 2. Same-domain check
   const exactStudentDom = STUDENT_DOMAINS.some(d => d === '*' || domain === d);
   const exactTeacherDom = TEACHER_DOMAINS.some(d => d === '*' || domain === d);
+
+  // 1. Username Regex check takes precedence ONLY within matching domain boundaries
+  if (isStudentDom && isStudentUsername(username)) return 'student';
+  if (isTeacherDom && (!isStudentDom || exactTeacherDom) && isTeacherUsername(username)) return 'teacher';
+
+  // 2. Same-domain check
   if (exactStudentDom && exactTeacherDom) {
     return DEFAULT_TO_STUDENT ? 'student' : null;
   }

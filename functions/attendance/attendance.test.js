@@ -88,7 +88,7 @@ describe('Attendance Calculation Logic (functions/attendance/index.mjs)', () => 
   });
 
   describe('getAttendanceData Callable Function', () => {
-    const teacherAuth = { uid: 't1', token: { role: 'teacher', email: 't1@vtc.edu.hk' } };
+    const teacherAuth = { uid: 't1', token: { role: 'teacher', email: 't1@vtc.edu.hk', email_verified: true } };
 
     it('throws unauthenticated error when request.auth is missing', async () => {
       await expect(
@@ -135,7 +135,7 @@ describe('Attendance Calculation Logic (functions/attendance/index.mjs)', () => 
 
       await expect(
         getAttendanceData({
-          auth: { uid: 's1', token: { role: 'student', email: 'alice@vtc.edu.hk' } },
+          auth: { uid: 's1', token: { role: 'student', email: 'alice@vtc.edu.hk', email_verified: true } },
           data: {
             classId: 'c1',
             startTime: '2026-08-29T09:00:00Z',
@@ -156,7 +156,7 @@ describe('Attendance Calculation Logic (functions/attendance/index.mjs)', () => 
 
       await expect(
         getAttendanceData({
-          auth: { uid: 'other_teacher', token: { role: 'teacher', email: 'other@vtc.edu.hk' } },
+          auth: { uid: 'other_teacher', token: { role: 'teacher', email: 'other@vtc.edu.hk', email_verified: true } },
           data: {
             classId: 'c1',
             startTime: '2026-08-29T09:00:00Z',
@@ -477,7 +477,7 @@ describe('Attendance Calculation Logic (functions/attendance/index.mjs)', () => 
       expect(bitmask[24]).toBe(1);
     });
 
-    const teacherAuth = { uid: 't1', token: { role: 'teacher', email: 't1@vtc.edu.hk' } };
+    const teacherAuth = { uid: 't1', token: { role: 'teacher', email: 't1@vtc.edu.hk', email_verified: true } };
 
     it('caps reconstructed attendance and AI working time to physical video duration based on capture interval', async () => {
       // 1. Mock class doc
@@ -834,8 +834,8 @@ describe('Attendance Calculation Logic (functions/attendance/index.mjs)', () => 
   });
 
   describe('getStudentLessons Callable Function', () => {
-    const studentAuth = { uid: 's1', token: { role: 'student', email: 's1@stu.vtc.edu.hk' } };
-    const teacherAuth = { uid: 't1', token: { role: 'teacher', email: 't1@vtc.edu.hk' } };
+    const studentAuth = { uid: 's1', token: { role: 'student', email: 's1@stu.vtc.edu.hk', email_verified: true } };
+    const teacherAuth = { uid: 't1', token: { role: 'teacher', email: 't1@vtc.edu.hk', email_verified: true } };
 
     it('rejects unauthenticated callers and missing classId', async () => {
       await expect(getStudentLessons({ auth: null, data: { classId: 'c1' } })).rejects.toThrow('User must be authenticated.');

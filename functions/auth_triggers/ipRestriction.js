@@ -1,7 +1,7 @@
 import { beforeUserSignedIn } from 'firebase-functions/v2/identity';
 import { HttpsError } from 'firebase-functions/v2/https';
 import { getFirestore } from 'firebase-admin/firestore';
-import { Address4 } from 'ip-address';
+import { Address4, Address6 } from 'ip-address';
 import { format } from 'date-fns-tz';
 import { toZonedTime } from 'date-fns-tz/toZonedTime';
 import './firebase.js'; // Ensure firebase is initialized
@@ -73,8 +73,8 @@ export async function handleBeforeUserSignedInLogic(event, customDeps = {}) {
     return;
   }
 
-  if (user.customClaims && user.customClaims.role === 'teacher') {
-    console.log('Exiting: User is a teacher, skipping restrictions.');
+  if (user.customClaims && (user.customClaims.role === 'teacher' || user.customClaims.role === 'admin')) {
+    console.log(`Exiting: User is a ${user.customClaims.role}, skipping IP restrictions.`);
     return;
   }
 
@@ -126,18 +126,41 @@ export async function handleBeforeUserSignedInLogic(event, customDeps = {}) {
   const uniqueRestrictions = [...new Set(allRestrictions)];
   console.log(`Consolidated unique IP restrictions: ${uniqueRestrictions.join(', ')}`);
 
+  const normalizedUserIp = String(ipAddress || '').trim();
+  const isUserIpv6 = normalizedUserIp.includes(':');
   let ipAllowed = false;
   for (const restriction of uniqueRestrictions) {
     try {
-      if (restriction.includes('/')) { // CIDR range
-        const range = new Address4(restriction);
-        const userIp = new Address4(ipAddress);
-        if (userIp.isInSubnet(range)) {
-          ipAllowed = true;
-          break;
+      const normalizedRestriction = String(restriction || '').trim();
+      if (!normalizedRestriction) continue;
+      const isRestrictionIpv6 = normalizedRestriction.includes(':');
+
+      if (normalizedRestriction.includes('/')) { // CIDR range
+        if (isRestrictionIpv6 !== isUserIpv6) continue;
+        if (isRestrictionIpv6) {
+          const range6 = new Address6(normalizedRestriction);
+          const userIp6 = new Address6(normalizedUserIp);
+          if (userIp6.isInSubnet(range6)) {
+            ipAllowed = true;
+            break;
+          }
+        } else {
+          const range = new Address4(normalizedRestriction);
+          const userIp = new Address4(normalizedUserIp);
+          if (userIp.isInSubnet(range)) {
+            ipAllowed = true;
+            break;
+          }
         }
       } else { // Single IP
-        if (ipAddress === restriction) {
+        if (isRestrictionIpv6 && isUserIpv6) {
+          const r6 = new Address6(normalizedRestriction);
+          const u6 = new Address6(normalizedUserIp);
+          if (r6.canonicalForm() === u6.canonicalForm()) {
+            ipAllowed = true;
+            break;
+          }
+        } else if (normalizedUserIp === normalizedRestriction) {
           ipAllowed = true;
           break;
         }

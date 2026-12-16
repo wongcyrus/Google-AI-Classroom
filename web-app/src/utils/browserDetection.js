@@ -331,18 +331,21 @@ export const isHandheldPhone = (customUserAgent, customTouchPoints, customWidth,
     ? customHeight
     : (typeof window !== 'undefined' ? window.innerHeight : 800);
 
-  // Small viewport characteristic of phones (short dimension < 600px)
-  if (Math.min(width, height) < 600) {
+  const touchPoints = customTouchPoints !== undefined
+    ? customTouchPoints
+    : (typeof navigator !== 'undefined' ? (navigator.maxTouchPoints || 0) : 0);
+
+  const isDesktopOsUa = /Windows NT|Macintosh|Linux x86_64|X11|CrOS/i.test(userAgent);
+
+  // Small viewport fallback ONLY for genuine touch devices without desktop OS UA
+  // (prevents bypassing handheld enforcement by resizing a desktop browser window < 600px)
+  if (touchPoints > 0 && !isDesktopOsUa && Math.min(width, height) < 600) {
     return true;
   }
 
   // Physical screen size fallback with touch (e.g. mobile browser with "Desktop site" requested)
   // When Desktop site is enabled in mobile Chrome/Safari, innerWidth is emulated as 980px+,
   // but physical screen dimensions (screen.width/height) remain < 600px with touch capabilities.
-  const touchPoints = customTouchPoints !== undefined
-    ? customTouchPoints
-    : (typeof navigator !== 'undefined' ? (navigator.maxTouchPoints || 0) : 0);
-
   if (touchPoints > 0 && typeof window !== 'undefined' && window.screen) {
     const physScreenMin = Math.min(window.screen.width || 1024, window.screen.height || 800);
     if (physScreenMin > 0 && physScreenMin < 600) {

@@ -148,28 +148,44 @@ describe('User Management Logic (functions/auth_triggers/userManagement.js)', ()
       ).rejects.toThrow(/valid institutional email address/);
     });
 
-    it('promotes pre-enrolled teacher to teacher role even if regex would classify as student', async () => {
+    it('does NOT promote student-domain email to teacher even if listed in teacherEmails', async () => {
       const mockDb = createMockFirestore({
         preEnrolledTeacher: true,
         preEnrolledClasses: [{ id: 'class_ai_101' }]
       });
 
       const result = await handleBeforeUserCreatedLogic(
-        { data: { uid: 'teacher_uid', email: 's1234567@school.edu' } },
+        { data: { uid: 'student_uid', email: 's1234567@school.edu' } },
         {
           db: mockDb,
-          deriveUserRole: () => 'student', // regex might have said student
+          deriveUserRole: () => 'student',
           FieldValue: mockFieldValue
         }
       );
 
-      // Successfully overridden to teacher
-      expect(result.customClaims).toEqual({ role: 'teacher' });
+      // Institutional domain derivation wins: never elevate a student email to teacher
+      expect(result.customClaims).toEqual({ role: 'student' });
+    });
 
-      // Verifies class document was updated with teachers[uid] = email
+    it('grants teacher role when institutional teacher email is pre-enrolled in a class', async () => {
+      const mockDb = createMockFirestore({
+        preEnrolledTeacher: true,
+        preEnrolledClasses: [{ id: 'class_ai_101' }]
+      });
+
+      const result = await handleBeforeUserCreatedLogic(
+        { data: { uid: 'teacher_uid', email: 'prof@vtc.edu.hk' } },
+        {
+          db: mockDb,
+          deriveUserRole: () => 'teacher',
+          FieldValue: mockFieldValue
+        }
+      );
+
+      expect(result.customClaims).toEqual({ role: 'teacher' });
       const { batchUpdates, batchSets } = mockDb._getOperations();
       expect(batchUpdates).toHaveLength(1);
-      expect(batchUpdates[0].data).toEqual({ 'teachers.teacher_uid': 's1234567@school.edu' });
+      expect(batchUpdates[0].data).toEqual({ 'teachers.teacher_uid': 'prof@vtc.edu.hk' });
       expect(batchSets[0].data.classes).toEqual(['class_ai_101']);
     });
 
@@ -323,7 +339,13 @@ describe('User Management Logic (functions/auth_triggers/userManagement.js)', ()
         }),
       };
 
-      const result = await handleGetAllSystemStudentEmailsLogic(teacherReq, {
+      const adminReq = {
+        auth: {
+          token: { email: 'admin@vtc.edu.hk', role: 'admin', email_verified: true },
+        },
+      };
+
+      const result = await handleGetAllSystemStudentEmailsLogic(adminReq, {
         adminAuth: mockAdminAuth,
         db: mockDb,
         deriveUserRole: (email) => (email.includes('stu.') ? 'student' : 'teacher'),
@@ -340,6 +362,29 @@ describe('User Management Logic (functions/auth_triggers/userManagement.js)', ()
       expect(result.studentProfiles).toBeDefined();
       expect(result.studentProfiles['bob@stu.vtc.edu.hk'].studentName).toBe('Bob Builder');
       expect(result.studentProfiles['alice@stu.vtc.edu.hk'].studentName).toBe('Alice Wong');
+
+      // Non-admin teachers are strictly scoped to classes they teach (never enumerate global Auth/studentDirectory)
+      const listUsersSpy = vi.fn();
+      const whereSpy = vi.fn().mockReturnValue({
+        get: async () => [
+          {
+            data: () => ({
+              studentEmails: ['charlie@stu.vtc.edu.hk'],
+              students: { s_dave: 'dave@stu.vtc.edu.hk' },
+            }),
+          },
+        ],
+      });
+      const scopedResult = await handleGetAllSystemStudentEmailsLogic(teacherReq, {
+        adminAuth: { listUsers: listUsersSpy },
+        db: {
+          collection: (colName) => (colName === 'classes' ? { where: whereSpy } : { get: async () => [] }),
+        },
+        deriveUserRole: (email) => (email.includes('stu.') ? 'student' : 'teacher'),
+      });
+      expect(listUsersSpy).not.toHaveBeenCalled();
+      expect(whereSpy).toHaveBeenCalledWith('teacherEmails', 'array-contains', 'teacher@vtc.edu.hk');
+      expect(scopedResult.studentEmails).toEqual(['charlie@stu.vtc.edu.hk', 'dave@stu.vtc.edu.hk']);
     });
 
     it('uses Firestore select() field projection when available and supports teacherScoped filtering', async () => {

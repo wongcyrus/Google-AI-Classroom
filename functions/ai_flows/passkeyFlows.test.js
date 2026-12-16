@@ -9,6 +9,7 @@ const {
   mockCollectionAdd,
   mockFirestore,
   mockCreateCustomToken,
+  mockGetUser,
   mockGetUserByEmail,
 } = vi.hoisted(() => {
   const mockDocSet = vi.fn().mockResolvedValue(true);
@@ -18,6 +19,13 @@ const {
   const mockCollectionGet = vi.fn();
   const mockCollectionAdd = vi.fn().mockResolvedValue({ id: 'audit_log_1' });
   const mockCreateCustomToken = vi.fn().mockResolvedValue('mock-custom-token-student-123');
+  const mockGetUser = vi.fn().mockResolvedValue({
+    uid: 'student_1',
+    email: 's1@stu.vtc.edu.hk',
+    emailVerified: true,
+    disabled: false,
+    customClaims: { role: 'student' },
+  });
   const mockGetUserByEmail = vi.fn().mockResolvedValue({ uid: 'auth-user-id' });
 
   const mockCollection = {
@@ -63,6 +71,7 @@ const {
     mockCollectionAdd,
     mockFirestore,
     mockCreateCustomToken,
+    mockGetUser,
     mockGetUserByEmail,
   };
 });
@@ -71,6 +80,7 @@ vi.mock('firebase-admin/firestore', () => ({
   getFirestore: vi.fn(() => mockFirestore),
   FieldValue: {
     serverTimestamp: vi.fn(() => 'SERVER_TIMESTAMP'),
+    delete: vi.fn(() => 'FIELD_DELETED'),
     increment: vi.fn((n) => n),
     arrayUnion: vi.fn((...args) => ({ _method: 'arrayUnion', elements: args })),
     arrayRemove: vi.fn((...args) => ({ _method: 'arrayRemove', elements: args })),
@@ -80,7 +90,7 @@ vi.mock('firebase-admin/firestore', () => ({
 vi.mock('firebase-admin/auth', () => ({
   getAuth: vi.fn(() => ({
     createCustomToken: mockCreateCustomToken,
-    getUser: vi.fn().mockResolvedValue({ customClaims: { role: 'teacher' } }),
+    getUser: mockGetUser,
     getUserByEmail: mockGetUserByEmail,
   })),
 }));
@@ -128,6 +138,7 @@ import {
   handleInitiateDesktopLoginSession,
   handleGetDesktopLoginPasskeyOptions,
   handleVerifyDesktopLoginPasskey,
+  handleClaimDesktopLoginToken,
   computeDesktopQrToken,
   isValidDesktopQrToken,
   DEFAULT_DESKTOP_QR_ROTATION_INTERVAL_MS,
@@ -153,6 +164,17 @@ import {
 describe('WebAuthn Passkey Flows Backend', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockDocGet.mockReset();
+    mockCollectionGet.mockReset();
+    mockDocGet.mockResolvedValue({ exists: false, data: () => ({}) });
+    mockCollectionGet.mockResolvedValue({ empty: true, docs: [] });
+    mockGetUser.mockResolvedValue({
+      uid: 'student_1',
+      email: 's1@stu.vtc.edu.hk',
+      emailVerified: true,
+      disabled: false,
+      customClaims: { role: 'student' },
+    });
   });
 
   describe('resolveRpId', () => {
@@ -262,7 +284,7 @@ describe('WebAuthn Passkey Flows Backend', () => {
 
   describe('handleVerifyPasskeyRegistration & 1-Phone = 1-Student Hardware Lock', () => {
     it('successfully registers hardware passkey and marks token as used', async () => {
-      mockDocGet.mockResolvedValueOnce({
+      const tokenDocSnap = {
         exists: true,
         data: () => ({
           studentUid: 'student_1',
@@ -271,7 +293,11 @@ describe('WebAuthn Passkey Flows Backend', () => {
           expiresAtMillis: Date.now() + 600000,
           used: false,
         }),
-      });
+      };
+      mockDocGet
+        .mockResolvedValueOnce(tokenDocSnap) // initial token read
+        .mockResolvedValueOnce({ exists: false }) // tx: existing own passkey check
+        .mockResolvedValueOnce(tokenDocSnap); // tx: fresh token check
 
       // No collision in studentPasskeys
       mockCollectionGet.mockResolvedValueOnce({ empty: true, docs: [] });
@@ -327,7 +353,7 @@ describe('WebAuthn Passkey Flows Backend', () => {
     });
 
     it('ALLOWS multi-role device sharing when incoming user is a teacher or whitelisted', async () => {
-      mockDocGet.mockResolvedValueOnce({
+      const tokenDocSnap = {
         exists: true,
         data: () => ({
           studentUid: 'teacher_cywong',
@@ -337,7 +363,11 @@ describe('WebAuthn Passkey Flows Backend', () => {
           expiresAtMillis: Date.now() + 600000,
           used: false,
         }),
-      });
+      };
+      mockDocGet
+        .mockResolvedValueOnce(tokenDocSnap)
+        .mockResolvedValueOnce({ exists: false })
+        .mockResolvedValueOnce(tokenDocSnap);
 
       // 1. Existing deviceFingerprint query matches student account t-cywong@stu.vtc.edu.hk
       mockCollectionGet.mockResolvedValueOnce({
@@ -369,7 +399,7 @@ describe('WebAuthn Passkey Flows Backend', () => {
     });
 
     it('allows registration when deviceFingerprint belongs to the same student or is new', async () => {
-      mockDocGet.mockResolvedValueOnce({
+      const tokenDocSnap = {
         exists: true,
         data: () => ({
           studentUid: 'student_1',
@@ -378,7 +408,11 @@ describe('WebAuthn Passkey Flows Backend', () => {
           expiresAtMillis: Date.now() + 600000,
           used: false,
         }),
-      });
+      };
+      mockDocGet
+        .mockResolvedValueOnce(tokenDocSnap)
+        .mockResolvedValueOnce({ exists: false })
+        .mockResolvedValueOnce(tokenDocSnap);
 
       // 1. deviceFingerprint query: empty (unbound)
       mockCollectionGet.mockResolvedValueOnce({ empty: true, docs: [] });
@@ -403,7 +437,7 @@ describe('WebAuthn Passkey Flows Backend', () => {
 
     it('generates registration options with direct auth user session when pairingToken is omitted', async () => {
       const res = await handleGetPasskeyRegistrationOptions({
-        auth: { uid: 'auth_student_99', token: { email: 'student99@stu.vtc.edu.hk', role: 'student' } },
+        auth: { uid: 'auth_student_99', token: { email: 'student99@stu.vtc.edu.hk', role: 'student', email_verified: true } },
         clientRpId: 'localhost',
       });
 
@@ -418,8 +452,7 @@ describe('WebAuthn Passkey Flows Backend', () => {
     });
 
     it('verifies passkey registration with direct auth user session and creates studentPasskeys record', async () => {
-      // 1. Challenge doc exists
-      mockDocGet.mockResolvedValueOnce({
+      const challengeSnap = {
         exists: true,
         data: () => ({
           studentUid: 'auth_student_99',
@@ -428,7 +461,12 @@ describe('WebAuthn Passkey Flows Backend', () => {
           currentChallenge: 'mock-reg-challenge',
           expiresAtMillis: Date.now() + 600000,
         }),
-      });
+      };
+      // 1. Challenge doc exists, 2. tx existing passkey check, 3. tx fresh challenge check
+      mockDocGet
+        .mockResolvedValueOnce(challengeSnap)
+        .mockResolvedValueOnce({ exists: false })
+        .mockResolvedValueOnce(challengeSnap);
 
       // 2. deviceFingerprint query: empty (unbound)
       mockCollectionGet.mockResolvedValueOnce({ empty: true, docs: [] });
@@ -439,7 +477,7 @@ describe('WebAuthn Passkey Flows Backend', () => {
         attestationResponse: { id: 'hardware-cred-direct-auth', response: {} },
         deviceModel: 'Samsung Galaxy S24',
         deviceFingerprint: 'mdev_samsung_s24',
-        auth: { uid: 'auth_student_99', token: { email: 'student99@stu.vtc.edu.hk', role: 'student' } },
+        auth: { uid: 'auth_student_99', token: { email: 'student99@stu.vtc.edu.hk', role: 'student', email_verified: true } },
       });
 
       expect(res.verified).toBe(true);
@@ -452,6 +490,31 @@ describe('WebAuthn Passkey Flows Backend', () => {
           deviceFingerprint: 'mdev_samsung_s24',
         })
       );
+    });
+
+    it('blocks silent overwrite when student already has a paired passkey', async () => {
+      const tokenDocSnap = {
+        exists: true,
+        data: () => ({
+          studentUid: 'student_1',
+          studentEmail: 's1@stu.vtc.edu.hk',
+          currentChallenge: 'mock-reg-challenge',
+          expiresAtMillis: Date.now() + 600000,
+          used: false,
+        }),
+      };
+      mockDocGet
+        .mockResolvedValueOnce(tokenDocSnap)
+        .mockResolvedValueOnce({ exists: true, data: () => ({ credentialID: 'old-cred' }) });
+      mockCollectionGet.mockResolvedValueOnce({ empty: true, docs: [] });
+
+      await expect(
+        handleVerifyPasskeyRegistration({
+          pairingToken: 'token-overwrite',
+          attestationResponse: { id: 'new-cred', response: {} },
+          clientRpId: 'it114115-2627.web.app',
+        })
+      ).rejects.toThrow(/already paired/);
     });
   });
 
@@ -552,14 +615,16 @@ describe('WebAuthn Passkey Flows Backend', () => {
       });
 
       expect(result.verified).toBe(true);
-      expect(result.responseTimeSec).toBe(2.1);
+      // Server-side response time derived from issuedAtMillis (ignores untrusted client timeToCompleteMillis)
+      expect(result.responseTimeSec).toBeGreaterThanOrEqual(2.4);
+      expect(result.responseTimeSec).toBeLessThanOrEqual(3.5);
       expect(mockDocUpdate).toHaveBeenCalledWith(
         expect.objectContaining({
           result: 'passed',
           status: 'completed',
           passkeyVerified: true,
           inPersonVerified: false,
-          responseTimeSec: 2.1,
+          responseTimeSec: result.responseTimeSec,
         })
       );
     });
@@ -1092,13 +1157,12 @@ describe('WebAuthn Passkey Flows Backend', () => {
       ).rejects.toThrow('No passkey found matching this mobile device.');
     });
 
-    it('authenticates student, updates counter, mints custom token with student role, and authorizes session', async () => {
+    it('authenticates student, updates counter, authorizes session without storing customToken, and allows one-time claimDesktopLoginToken', async () => {
       const secret = 'desktop-secret-abc';
       const now = Date.now();
       const currentInterval = Math.floor(now / (15 * 1000));
       const validToken = computeDesktopQrToken(secret, currentInterval);
-
-      mockDocGet.mockResolvedValueOnce({
+      const pendingSessionSnap = {
         exists: true,
         data: () => ({
           status: 'pending',
@@ -1109,6 +1173,18 @@ describe('WebAuthn Passkey Flows Backend', () => {
           tokenUsed: validToken,
           rpIdUsed: 'it114115-2627.web.app',
         }),
+      };
+
+      mockDocGet
+        .mockResolvedValueOnce(pendingSessionSnap)
+        .mockResolvedValueOnce(pendingSessionSnap);
+
+      mockGetUser.mockResolvedValueOnce({
+        uid: 'student_alex',
+        email: 'alex@stu.vtc.edu.hk',
+        emailVerified: true,
+        disabled: false,
+        customClaims: { role: 'student' },
       });
 
       const mockPasskeyDocRef = { update: vi.fn().mockResolvedValue(true) };
@@ -1140,15 +1216,17 @@ describe('WebAuthn Passkey Flows Backend', () => {
       expect(res.studentUid).toBe('student_alex');
       expect(res.studentEmail).toBe('alex@stu.vtc.edu.hk');
       expect(res.role).toBe('student');
-      expect(mockCreateCustomToken).toHaveBeenCalledWith('student_alex', { role: 'student' });
+      // Custom token is NOT minted or persisted into Firestore during verifyDesktopLoginPasskey
+      expect(mockCreateCustomToken).not.toHaveBeenCalled();
       expect(mockDocUpdate).toHaveBeenCalledWith(
         expect.objectContaining({
           status: 'authorized',
-          customToken: 'mock-custom-token-student-123',
           studentUid: 'student_alex',
           role: 'student',
         })
       );
+      const authUpdate = mockDocUpdate.mock.calls.find(([p]) => p?.status === 'authorized')?.[0];
+      expect(authUpdate?.customToken).toBeUndefined();
       expect(mockCollectionAdd).toHaveBeenCalledWith(
         expect.objectContaining({
           action: 'DESKTOP_LOGIN_VIA_MOBILE_QR',
@@ -1156,15 +1234,57 @@ describe('WebAuthn Passkey Flows Backend', () => {
           studentUid: 'student_alex',
         })
       );
+
+      // Now verify one-time claimDesktopLoginToken exchange with pollSecret
+      const cryptoMod = await import('crypto');
+      const pollSecret = 'desktop-poll-secret-123';
+      const pollSecretHash = cryptoMod.default.createHash('sha256').update(pollSecret).digest('hex');
+
+      mockDocGet.mockResolvedValueOnce({
+        exists: true,
+        data: () => ({
+          status: 'authorized',
+          pollSecretHash,
+          expiresAtMillis: now + 60000,
+          studentUid: 'student_alex',
+          studentEmail: 'alex@stu.vtc.edu.hk',
+          role: 'student',
+        }),
+      });
+      mockGetUser.mockResolvedValueOnce({
+        uid: 'student_alex',
+        email: 'alex@stu.vtc.edu.hk',
+        emailVerified: true,
+        disabled: false,
+        customClaims: { role: 'student' },
+      });
+
+      const claimRes = await handleClaimDesktopLoginToken({ sessionId: 'session_1', pollSecret });
+      expect(claimRes.status).toBe('authorized');
+      expect(claimRes.customToken).toBe('mock-custom-token-student-123');
+      expect(mockCreateCustomToken).toHaveBeenCalledWith('student_alex', { role: 'student' });
+
+      // Invalid pollSecret is rejected
+      mockDocGet.mockResolvedValueOnce({
+        exists: true,
+        data: () => ({
+          status: 'authorized',
+          pollSecretHash,
+          expiresAtMillis: now + 60000,
+          studentUid: 'student_alex',
+        }),
+      });
+      await expect(
+        handleClaimDesktopLoginToken({ sessionId: 'session_1', pollSecret: 'wrong-secret' })
+      ).rejects.toThrow(/Invalid login session secret/);
     });
 
-    it('authenticates teacher passkey, mints custom token with teacher role, and authorizes session', async () => {
+    it('authenticates teacher passkey and authorizes session with authoritative teacher claim', async () => {
       const secret = 'desktop-secret-teacher';
       const now = Date.now();
       const currentInterval = Math.floor(now / (15 * 1000));
       const validToken = computeDesktopQrToken(secret, currentInterval);
-
-      mockDocGet.mockResolvedValueOnce({
+      const pendingTeacherSnap = {
         exists: true,
         data: () => ({
           status: 'pending',
@@ -1175,6 +1295,18 @@ describe('WebAuthn Passkey Flows Backend', () => {
           tokenUsed: validToken,
           rpIdUsed: 'it114115-2627.web.app',
         }),
+      };
+
+      mockDocGet
+        .mockResolvedValueOnce(pendingTeacherSnap)
+        .mockResolvedValueOnce(pendingTeacherSnap);
+
+      mockGetUser.mockResolvedValueOnce({
+        uid: 'teacher_1',
+        email: 'teacher@vtc.edu.hk',
+        emailVerified: true,
+        disabled: false,
+        customClaims: { role: 'teacher' },
       });
 
       const mockPasskeyDocRef = { update: vi.fn().mockResolvedValue(true) };
@@ -1206,11 +1338,9 @@ describe('WebAuthn Passkey Flows Backend', () => {
       expect(res.studentUid).toBe('teacher_1');
       expect(res.studentEmail).toBe('teacher@vtc.edu.hk');
       expect(res.role).toBe('teacher');
-      expect(mockCreateCustomToken).toHaveBeenCalledWith('teacher_1', { role: 'teacher' });
       expect(mockDocUpdate).toHaveBeenCalledWith(
         expect.objectContaining({
           status: 'authorized',
-          customToken: 'mock-custom-token-student-123',
           studentUid: 'teacher_1',
           role: 'teacher',
         })
@@ -1789,6 +1919,7 @@ describe('WebAuthn Passkey Flows Backend', () => {
           data: () => ({
             id: 'bingo_lecture_1',
             roundId: 'round_lecture_1',
+            status: 'active',
             sessionSecret: secret,
             issuedAtMillis: now - 3000,
             expiresAtMillis: now + 60000,
@@ -1799,7 +1930,7 @@ describe('WebAuthn Passkey Flows Backend', () => {
         });
 
         // 2. Challenge doc
-        mockDocGet.mockResolvedValueOnce({
+        const chalDoc = {
           exists: true,
           data: () => ({
             challenge: 'mock-auth-challenge',
@@ -1807,7 +1938,8 @@ describe('WebAuthn Passkey Flows Backend', () => {
             expiresAtMillis: now + 60000,
             rpIdUsed: 'it114115-2627.web.app',
           }),
-        });
+        };
+        mockDocGet.mockResolvedValueOnce(chalDoc);
 
         // 3. studentPasskeys lookup
         mockCollectionGet.mockResolvedValueOnce({
@@ -1830,12 +1962,22 @@ describe('WebAuthn Passkey Flows Backend', () => {
           ],
         });
 
-        // 4. Transaction re-read of session doc
+        // 3b. Class doc enrollment check
+        mockDocGet.mockResolvedValueOnce({
+          exists: true,
+          data: () => ({
+            students: { student_alex: 'alex@vtc.edu.hk' },
+          }),
+        });
+
+        // 4. Transaction re-read of challenge doc + session doc
+        mockDocGet.mockResolvedValueOnce(chalDoc);
         mockDocGet.mockResolvedValueOnce({
           exists: true,
           data: () => ({
             id: 'bingo_lecture_1',
             roundId: 'round_lecture_1',
+            status: 'active',
             sessionSecret: secret,
             issuedAtMillis: now - 3000,
             expiresAtMillis: now + 60000,
@@ -2020,6 +2162,10 @@ describe('WebAuthn Passkey Flows Backend', () => {
             }),
           }],
         });
+        mockDocGet.mockResolvedValueOnce({
+          exists: true,
+          data: () => ({ students: { stu_1: 'stu_1@school.edu' } }),
+        });
 
         await expect(
           handleVerifyLecturePasskeyAuth({
@@ -2038,6 +2184,10 @@ describe('WebAuthn Passkey Flows Backend', () => {
         const now = Date.now();
         const interval = Math.floor(now / LECTURE_QR_ROTATION_INTERVAL_MS);
         const token = computeLectureQrToken(secret, interval);
+        const chalDoc = {
+          exists: true,
+          data: () => ({ expiresAtMillis: now + 60000, token, challenge: 'chal' }),
+        };
 
         mockDocGet.mockResolvedValueOnce({
           exists: true,
@@ -2051,10 +2201,7 @@ describe('WebAuthn Passkey Flows Backend', () => {
             },
           }),
         });
-        mockDocGet.mockResolvedValueOnce({
-          exists: true,
-          data: () => ({ expiresAtMillis: now + 60000, token, challenge: 'chal' }),
-        });
+        mockDocGet.mockResolvedValueOnce(chalDoc);
         mockCollectionGet.mockResolvedValueOnce({
           empty: false,
           docs: [{
@@ -2068,8 +2215,13 @@ describe('WebAuthn Passkey Flows Backend', () => {
             }),
           }],
         });
+        mockDocGet.mockResolvedValueOnce({
+          exists: true,
+          data: () => ({ students: { stu_1: 'stu_1@school.edu' } }),
+        });
 
-        // Transaction re-read showing stu_1 already checked in
+        // Transaction re-read of challenge doc + bingo doc showing stu_1 already checked in
+        mockDocGet.mockResolvedValueOnce(chalDoc);
         mockDocGet.mockResolvedValueOnce({
           exists: true,
           data: () => ({
@@ -2264,6 +2416,10 @@ describe('WebAuthn Passkey Flows Backend', () => {
           }),
         }],
       });
+      mockDocGet.mockResolvedValueOnce({
+        exists: true,
+        data: () => ({ students: { stu_1: 'stu_1@school.edu' } }),
+      });
 
       verifyAuthenticationResponse.mockRejectedValueOnce(new Error('Crypto verification failed'));
 
@@ -2304,6 +2460,10 @@ describe('WebAuthn Passkey Flows Backend', () => {
           }),
         }],
       });
+      mockDocGet.mockResolvedValueOnce({
+        exists: true,
+        data: () => ({ students: { stu_1: 'stu_1@school.edu' } }),
+      });
 
       verifyAuthenticationResponse.mockResolvedValueOnce({ verified: false });
 
@@ -2323,15 +2483,16 @@ describe('WebAuthn Passkey Flows Backend', () => {
       const now = Date.now();
       const interval = Math.floor(now / LECTURE_QR_ROTATION_INTERVAL_MS);
       const token = computeLectureQrToken(secret, interval);
+      const chalDoc = {
+        exists: true,
+        data: () => ({ expiresAtMillis: now + 60000, token, challenge: 'chal' }),
+      };
 
       mockDocGet.mockResolvedValueOnce({
         exists: true,
         data: () => ({ id: 'b1', status: 'active', sessionSecret: secret, expiresAtMillis: now + 60000 }),
       });
-      mockDocGet.mockResolvedValueOnce({
-        exists: true,
-        data: () => ({ expiresAtMillis: now + 60000, token, challenge: 'chal' }),
-      });
+      mockDocGet.mockResolvedValueOnce(chalDoc);
       mockCollectionGet.mockResolvedValueOnce({
         empty: false,
         docs: [{
@@ -2345,7 +2506,11 @@ describe('WebAuthn Passkey Flows Backend', () => {
           }),
         }],
       });
-
+      mockDocGet.mockResolvedValueOnce({
+        exists: true,
+        data: () => ({ students: { stu_1: 'stu_1@school.edu' } }),
+      });
+      mockDocGet.mockResolvedValueOnce(chalDoc);
       mockDocGet.mockResolvedValueOnce({
         exists: true,
         data: () => ({ id: 'b1', status: 'active', sessionSecret: secret, expiresAtMillis: now + 60000, responses: {} }),

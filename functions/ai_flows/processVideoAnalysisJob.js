@@ -2,6 +2,7 @@ import './firebase.js';
 import { onDocumentCreated } from 'firebase-functions/v2/firestore';
 import { getFirestore, FieldValue } from 'firebase-admin/firestore';
 import { getStorage } from 'firebase-admin/storage';
+import { assertScopedStoragePath } from './storagePathUtils.js';
 import { getFunctions } from 'firebase-admin/functions';
 import { FUNCTION_REGION } from './config.js';
 import { formatInTimeZone } from 'date-fns-tz';
@@ -76,12 +77,18 @@ export const processVideoAnalysisJob = onDocumentCreated({ document: 'videoAnaly
     if (jobData.videos) { // Job for selected videos
       videosToAnalyze = jobData.videos.map(v => {
         const { relativePath } = resolveVideoDetails(v, bucketName);
-        return {
-          ...v,
-          videoPath: relativePath,
-          path: relativePath,
-        };
-      }).filter(v => v.videoPath);
+        if (!relativePath || !jobData.classId) return null;
+        try {
+          const scopedPath = assertScopedStoragePath(relativePath, [`videos/${jobData.classId}/`], { bucketName });
+          return {
+            ...v,
+            videoPath: scopedPath,
+            path: scopedPath,
+          };
+        } catch {
+          return null;
+        }
+      }).filter(Boolean);
     } else { // Job for all videos in a time range
       const videoJobsRef = db.collection('videoJobs');
       const q = videoJobsRef

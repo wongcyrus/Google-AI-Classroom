@@ -8,7 +8,14 @@ export { triggerAutomaticAnalysis } from './triggerAutomaticAnalysis.js';
 import { CORS_ORIGINS, FUNCTION_REGION, isPasskeySharingWhitelisted } from './config.js';
 import { translateTeacherSpeech as translateTeacherSpeechInternal } from './subtitleFlows.js';
 import { getFirestore } from 'firebase-admin/firestore';
-import { assertTeacherInClass, isAdminCaller, isTeacherInClassData, isTeacherRoleCaller } from './authHelpers.js';
+import {
+  assertTeacherInClass,
+  isAdminCaller,
+  isTeacherInClassData,
+  isTeacherRoleCaller,
+  isStudentInClassData,
+  isVerifiedAuthCaller,
+} from './authHelpers.js';
 import { onDocumentCreated } from "firebase-functions/v2/firestore";
 import {
   handleRequestPasskeyPairingToken,
@@ -23,6 +30,7 @@ import {
   handleInitiateDesktopLoginSession,
   handleGetDesktopLoginPasskeyOptions,
   handleVerifyDesktopLoginPasskey,
+  handleClaimDesktopLoginToken,
   handleRequestTeacherPasskeyBypass,
   handleApproveTeacherPasskeyBypass,
   handleVerifyTeacherPasskeyBypassPin,
@@ -44,6 +52,7 @@ export {
   handleInitiateDesktopLoginSession,
   handleGetDesktopLoginPasskeyOptions,
   handleVerifyDesktopLoginPasskey,
+  handleClaimDesktopLoginToken,
   handleRequestTeacherPasskeyBypass,
   handleApproveTeacherPasskeyBypass,
   handleVerifyTeacherPasskeyBypassPin,
@@ -81,12 +90,58 @@ const callOptions = {
   timeoutSeconds: 180,
 };
 
+function isTargetStudentEnrolledInClassData(classData = {}, targetUid, targetEmail) {
+  const normEmail = (targetEmail || '').trim().toLowerCase();
+  const students = classData.students || {};
+  const studentEmails = Array.isArray(classData.studentEmails) ? classData.studentEmails : [];
+  const teachers = classData.teachers || {};
+  const teacherEmails = Array.isArray(classData.teacherEmails) ? classData.teacherEmails : [];
+
+  // Never allow a class teacher to manage another teacher/admin via student passkey endpoints
+  if (targetUid && (teachers[targetUid] !== undefined || classData.teacherId === targetUid)) {
+    return false;
+  }
+  if (normEmail) {
+    const isTeacherEmail =
+      Object.values(teachers).some((e) => typeof e === 'string' && e.trim().toLowerCase() === normEmail) ||
+      teacherEmails.some((e) => typeof e === 'string' && e.trim().toLowerCase() === normEmail);
+    if (isTeacherEmail) return false;
+  }
+
+  if (targetUid && students[targetUid] !== undefined) {
+    return true;
+  }
+  if (normEmail) {
+    if (Object.values(students).some((e) => typeof e === 'string' && e.trim().toLowerCase() === normEmail)) {
+      return true;
+    }
+    if (studentEmails.some((e) => typeof e === 'string' && e.trim().toLowerCase() === normEmail)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+async function assertTargetStudentInClassOrAdmin(auth, classId, targetUid, targetEmail, dbInstance, errorMessage) {
+  if (isAdminCaller(auth)) {
+    return null;
+  }
+  if (!classId) {
+    throw new HttpsError('invalid-argument', 'classId is required for teacher-scoped passkey management.');
+  }
+  const classData = await assertTeacherInClass(auth, classId, dbInstance, errorMessage);
+  if (!isTargetStudentEnrolledInClassData(classData, targetUid, targetEmail)) {
+    throw new HttpsError('permission-denied', 'Target user is not an enrolled student in this class.');
+  }
+  return classData;
+}
+
 export const analyzeImage = onCallGenkit({
     ...callOptions,    
     memory: '2GiB',
     timeoutSeconds: 540,
     authPolicy: (auth) => {
-        return auth?.token?.role === 'admin' || (auth?.token?.email_verified !== false && auth?.token?.role === 'teacher');
+        return auth?.token?.role === 'admin' || (auth?.token?.email_verified === true && auth?.token?.role === 'teacher');
     },
 }, analyzeImageFlow);
 
@@ -95,21 +150,21 @@ export const analyzeAllImages = onCallGenkit({
     memory: '2GiB',
     timeoutSeconds: 540,
     authPolicy: (auth) => {
-        return auth?.token?.role === 'admin' || (auth?.token?.email_verified !== false && auth?.token?.role === 'teacher');
+        return auth?.token?.role === 'admin' || (auth?.token?.email_verified === true && auth?.token?.role === 'teacher');
     },
 }, analyzeAllImagesFlow);
 
 export const analyzeFaceFallback = onCallGenkit({
     ...callOptions,
     authPolicy: (auth) => {
-        return !!auth?.uid;
+        return auth?.token?.role === 'admin' || (!!auth?.uid && auth?.token?.email_verified === true);
     },
 }, analyzeFaceFallbackFlow);
 
 export const analyzeAudio = onCallGenkit({
     ...callOptions,
     authPolicy: (auth) => {
-        return !!auth?.uid;
+        return auth?.token?.role === 'admin' || (!!auth?.uid && auth?.token?.email_verified === true);
     },
 }, analyzeAudioFlow);
 
@@ -138,6 +193,9 @@ export { generateLabTaskPrompt } from './generateLabTaskPrompt.js';
  export const submitBingoAnswer = onCall(callOptions, async (request) => {
    if (!request.auth?.uid) {
      throw new HttpsError('unauthenticated', 'User must be authenticated.');
+   }
+   if (!isVerifiedAuthCaller(request.auth)) {
+     throw new HttpsError('permission-denied', 'Email verification is required.');
    }
    const { classId, bingoId, selectedIndex, responseTimeSec, windowFocused } = request.data || {};
    return await submitBingoResponse({
@@ -248,10 +306,14 @@ export const requestPasskeyPairingToken = onCall(callOptions, async (request) =>
   if (!request.auth?.uid) {
     throw new HttpsError('unauthenticated', 'User must be authenticated.');
   }
+  if (!isVerifiedAuthCaller(request.auth)) {
+    throw new HttpsError('permission-denied', 'Email verification is required.');
+  }
   const { classId } = request.data || {};
   return await handleRequestPasskeyPairingToken({
     studentUid: request.auth.uid,
     studentEmail: request.auth.token?.email || '',
+    role: request.auth.token?.role,
     classId,
   });
 });
@@ -287,6 +349,9 @@ export const claimInPersonAttendance = onCall(callOptions, async (request) => {
   if (!request.auth?.uid) {
     throw new HttpsError('unauthenticated', 'User must be authenticated.');
   }
+  if (!isVerifiedAuthCaller(request.auth)) {
+    throw new HttpsError('permission-denied', 'Email verification is required.');
+  }
   const { classId, bingoId } = request.data || {};
   return await handleClaimInPersonAttendance({ classId, bingoId, studentUid: request.auth.uid });
 });
@@ -307,15 +372,21 @@ export const getStudentPasskeyStatus = onCall(callOptions, async (request) => {
   if (!request.auth?.uid) {
     throw new HttpsError('unauthenticated', 'User must be authenticated.');
   }
+  if (!isVerifiedAuthCaller(request.auth)) {
+    throw new HttpsError('permission-denied', 'Email verification is required.');
+  }
   const requestedUid = request.data?.studentUid;
   const studentUid = requestedUid || request.auth.uid;
   const classId = request.data?.classId;
   if (studentUid !== request.auth.uid && !isAdminCaller(request.auth)) {
-    if (classId) {
-      await assertTeacherInClass(request.auth, classId, getFirestore(), 'Only assigned teachers can view another student passkey status.');
-    } else if (!isTeacherRoleCaller(request.auth)) {
-      throw new HttpsError('permission-denied', 'Cannot view another student passkey status.');
-    }
+    await assertTargetStudentInClassOrAdmin(
+      request.auth,
+      classId,
+      studentUid,
+      request.data?.studentEmail,
+      getFirestore(),
+      'Only assigned teachers can view another student passkey status.'
+    );
   }
   return await handleGetStudentPasskeyStatus({
     studentUid,
@@ -328,24 +399,11 @@ export const resetStudentPasskey = onCall(callOptions, async (request) => {
   if (!request.auth?.uid) {
     throw new HttpsError('unauthenticated', 'User must be authenticated.');
   }
+  if (!isVerifiedAuthCaller(request.auth)) {
+    throw new HttpsError('permission-denied', 'Email verification is required.');
+  }
   if (!studentUid && !studentEmail) {
     throw new HttpsError('invalid-argument', 'Missing studentUid or studentEmail.');
-  }
-
-  let isTeacher = isAdminCaller(request.auth);
-  if (!isTeacher) {
-    if (classId) {
-      try {
-        const classDoc = await getFirestore().doc(`classes/${classId}`).get();
-        if (classDoc.exists) {
-          isTeacher = isTeacherInClassData(classDoc.data() || {}, request.auth);
-        }
-      } catch (e) {
-        console.warn('Error checking teacher for passkey reset:', e);
-      }
-    } else {
-      isTeacher = isTeacherRoleCaller(request.auth);
-    }
   }
 
   const callerEmail = request.auth.token?.email || '';
@@ -357,11 +415,15 @@ export const resetStudentPasskey = onCall(callOptions, async (request) => {
     )
   );
 
-  if (!isTeacher && !(isSelf && isCallerWhitelisted)) {
-    if (classId && isTeacherRoleCaller(request.auth)) {
-      throw new HttpsError('permission-denied', 'Only teachers assigned to this class can reset student passkeys.');
-    }
-    throw new HttpsError('permission-denied', 'Students cannot self-unlink passkey authenticators. Please contact your instructor to request a passkey reset.');
+  if (!isAdminCaller(request.auth) && !(isSelf && isCallerWhitelisted)) {
+    await assertTargetStudentInClassOrAdmin(
+      request.auth,
+      classId,
+      studentUid,
+      studentEmail,
+      getFirestore(),
+      'Only teachers assigned to this class can reset student passkeys.'
+    );
   }
 
   return await handleResetStudentPasskey({
@@ -389,17 +451,47 @@ export const verifyDesktopLoginPasskey = onCall(callOptions, async (request) => 
   return await handleVerifyDesktopLoginPasskey({ sessionId, token, authenticationResponse, clientRpId, deviceFingerprint });
 });
 
+export const claimDesktopLoginToken = onCall(callOptions, async (request) => {
+  const { sessionId, pollSecret } = request.data || {};
+  return await handleClaimDesktopLoginToken({ sessionId, pollSecret });
+});
+
 export const requestTeacherPasskeyBypass = onCall(callOptions, async (request) => {
+  if (!request.auth?.uid) {
+    throw new HttpsError('unauthenticated', 'User must be authenticated.');
+  }
+  if (!isVerifiedAuthCaller(request.auth)) {
+    throw new HttpsError('permission-denied', 'Email verification is required.');
+  }
   const { studentUid, studentEmail, classId, deskNumber, reason } = request.data || {};
-  if (request.auth?.uid && studentUid && studentUid !== request.auth.uid && !isAdminCaller(request.auth)) {
-    if (classId) {
-      await assertTeacherInClass(request.auth, classId, getFirestore(), 'Cannot request passkey bypass for another student.');
-    } else if (!isTeacherRoleCaller(request.auth)) {
+  if (!classId) {
+    throw new HttpsError('invalid-argument', 'Missing classId.');
+  }
+
+  const dbInstance = getFirestore();
+  const classDoc = await dbInstance.doc(`classes/${classId}`).get();
+  if (!classDoc.exists) {
+    throw new HttpsError('not-found', 'Class not found.');
+  }
+  const classData = classDoc.data() || {};
+  const isTeacherOrAdmin = isAdminCaller(request.auth) || isTeacherInClassData(classData, request.auth);
+
+  let effectiveUid;
+  let effectiveEmail;
+  if (isTeacherOrAdmin) {
+    effectiveUid = studentUid || request.auth.uid;
+    effectiveEmail = studentEmail || request.auth.token?.email || '';
+  } else {
+    if (!isStudentInClassData(classData, request.auth)) {
+      throw new HttpsError('permission-denied', 'You are not enrolled in this class.');
+    }
+    if (studentUid && studentUid !== request.auth.uid) {
       throw new HttpsError('permission-denied', 'Cannot request passkey bypass for another student.');
     }
+    effectiveUid = request.auth.uid;
+    effectiveEmail = request.auth.token?.email || '';
   }
-  const effectiveUid = studentUid || request.auth?.uid;
-  const effectiveEmail = studentEmail || request.auth?.token?.email || '';
+
   return await handleRequestTeacherPasskeyBypass({
     studentUid: effectiveUid,
     studentEmail: effectiveEmail,
@@ -414,9 +506,22 @@ export const approveTeacherPasskeyBypass = onCall(callOptions, async (request) =
     throw new HttpsError('unauthenticated', 'User must be authenticated.');
   }
   const { requestId, classId, studentUid, studentEmail, bypassDurationMinutes, approved, action } = request.data || {};
+  if (!classId && !isAdminCaller(request.auth)) {
+    throw new HttpsError('invalid-argument', 'classId is required to approve passkey bypass requests.');
+  }
   if (classId) {
     await assertTeacherInClass(request.auth, classId, getFirestore(), 'Only teachers can approve passkey bypass requests.');
-  } else if (!isTeacherRoleCaller(request.auth)) {
+    if ((studentUid || studentEmail) && approved !== false && action !== 'dismiss') {
+      await assertTargetStudentInClassOrAdmin(
+        request.auth,
+        classId,
+        studentUid,
+        studentEmail,
+        getFirestore(),
+        'Only teachers can approve passkey bypass requests.'
+      );
+    }
+  } else if (!isAdminCaller(request.auth)) {
     throw new HttpsError('permission-denied', 'Only teachers can approve passkey bypass requests.');
   }
 
@@ -434,15 +539,38 @@ export const approveTeacherPasskeyBypass = onCall(callOptions, async (request) =
 });
 
 export const verifyTeacherPasskeyBypassPin = onCall(callOptions, async (request) => {
+  if (!request.auth?.uid) {
+    throw new HttpsError('unauthenticated', 'User must be authenticated.');
+  }
+  if (!isVerifiedAuthCaller(request.auth)) {
+    throw new HttpsError('permission-denied', 'Email verification is required.');
+  }
   const { classId, studentUid, pin, reason, deskNumber } = request.data || {};
-  if (request.auth?.uid && studentUid && studentUid !== request.auth.uid && !isAdminCaller(request.auth)) {
-    if (classId) {
-      await assertTeacherInClass(request.auth, classId, getFirestore(), 'Cannot verify bypass PIN for another student.');
-    } else if (!isTeacherRoleCaller(request.auth)) {
+  if (!classId) {
+    throw new HttpsError('invalid-argument', 'Missing classId.');
+  }
+
+  const dbInstance = getFirestore();
+  const classDoc = await dbInstance.doc(`classes/${classId}`).get();
+  if (!classDoc.exists) {
+    throw new HttpsError('not-found', 'Class not found.');
+  }
+  const classData = classDoc.data() || {};
+  const isTeacherOrAdmin = isAdminCaller(request.auth) || isTeacherInClassData(classData, request.auth);
+
+  let effectiveUid;
+  if (isTeacherOrAdmin) {
+    effectiveUid = studentUid || request.auth.uid;
+  } else {
+    if (!isStudentInClassData(classData, request.auth)) {
+      throw new HttpsError('permission-denied', 'You are not enrolled in this class.');
+    }
+    if (studentUid && studentUid !== request.auth.uid) {
       throw new HttpsError('permission-denied', 'Cannot verify bypass PIN for another student.');
     }
+    effectiveUid = request.auth.uid;
   }
-  const effectiveUid = studentUid || request.auth?.uid;
+
   return await handleVerifyTeacherPasskeyBypassPin({
     classId,
     studentUid: effectiveUid,
@@ -458,11 +586,14 @@ export const toggleStudentPasskeyExemption = onCall(callOptions, async (request)
   }
 
   const { studentEmail, studentUid, classId, exempt, reason } = request.data || {};
-  if (classId) {
-    await assertTeacherInClass(request.auth, classId, getFirestore(), 'Only teachers can grant or revoke permanent passkey exemptions.');
-  } else if (!isTeacherRoleCaller(request.auth)) {
-    throw new HttpsError('permission-denied', 'Only teachers can grant or revoke permanent passkey exemptions.');
-  }
+  await assertTargetStudentInClassOrAdmin(
+    request.auth,
+    classId,
+    studentUid,
+    studentEmail,
+    getFirestore(),
+    'Only teachers assigned to this class can grant or revoke permanent passkey exemptions.'
+  );
 
   return await handleToggleStudentPasskeyExemption({
     studentEmail,
@@ -476,11 +607,12 @@ export const toggleStudentPasskeyExemption = onCall(callOptions, async (request)
 });
 
 export const createLectureBingoSession = onCall(callOptions, async (request) => {
-  const { classId, timeLimitSeconds } = request.data || {};
+  const { classId, timeLimitSeconds, rotationIntervalSeconds } = request.data || {};
   await assertTeacherInClass(request.auth, classId, getFirestore(), 'Only instructors can create a lecture QR attendance session.');
   return await handleCreateLectureBingoSession({
     classId,
     timeLimitSeconds,
+    rotationIntervalSeconds,
     teacherUid: request.auth?.uid,
   });
 });

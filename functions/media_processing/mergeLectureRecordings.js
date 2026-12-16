@@ -114,7 +114,7 @@ export async function executeMergeLectureRecordings(
     throw new HttpsError('invalid-argument', 'classId is required.');
   }
 
-  // 1. Verify caller authorization (admin or teacher assigned to this specific class)
+  // 1. Verify caller authorization (admin or verified teacher assigned to this specific class)
   if (!auth || (!auth.uid && auth.token?.role !== 'admin')) {
     throw new HttpsError('unauthenticated', 'User must be authenticated.');
   }
@@ -123,6 +123,10 @@ export async function executeMergeLectureRecordings(
   const callerEmail = auth.token?.email || '';
   const callerEmailNorm = callerEmail.trim().toLowerCase();
   const isAdmin = auth.token?.role === 'admin';
+  if (!isAdmin && auth.token?.email_verified !== true) {
+    throw new HttpsError('permission-denied', 'Email verification is required.');
+  }
+  const hasTeacherRole = isAdmin || auth.token?.role === 'teacher';
 
   const classDocRef = currentDb.doc(`classes/${classId}`);
   const classDoc = await classDocRef.get();
@@ -131,7 +135,7 @@ export async function executeMergeLectureRecordings(
   }
 
   const classData = classDoc.data() || {};
-  const isClassTeacher = Boolean(
+  const isClassTeacher = hasTeacherRole && Boolean(
     (callerUid && (
       classData.ownerUid === callerUid ||
       classData.teacherUid === callerUid ||
@@ -176,19 +180,22 @@ export async function executeMergeLectureRecordings(
     bucket = currentStorage?.bucket ? currentStorage.bucket() : null;
   } catch {}
 
-  // Separate valid completed recordings from incomplete/interrupted stubs
+  const isScopedRecPath = (p) =>
+    typeof p === 'string' && !p.includes('..') && !p.includes('\\') && p.startsWith(`recordings/${classId}/`);
+
+  // Separate valid completed recordings from incomplete/interrupted stubs (strictly scoped to recordings/{classId}/)
   let validRecordings = recordingsToMerge.filter(
-    (r) => r.storagePath && r.status !== 'recording' && r.status !== 'discarded'
+    (r) => isScopedRecPath(r.storagePath) && r.status !== 'recording' && r.status !== 'discarded'
   );
   let invalidRecordings = recordingsToMerge.filter(
-    (r) => !r.storagePath || r.status === 'recording' || r.status === 'discarded'
+    (r) => !isScopedRecPath(r.storagePath) || r.status === 'recording' || r.status === 'discarded'
   );
 
   // Check if any "invalid" recordings actually have a valid file in Storage that can be salvaged
   if (bucket) {
     for (let i = invalidRecordings.length - 1; i >= 0; i--) {
       const candidate = invalidRecordings[i];
-      if (candidate.storagePath) {
+      if (isScopedRecPath(candidate.storagePath)) {
         try {
           const f = bucket.file(candidate.storagePath);
           const [exists] = await f.exists();
@@ -712,9 +719,12 @@ export async function executeMergeLectureRecordings(
     }
 
     // 13. Delete raw 1-minute intermediate segment files from Cloud Storage to reclaim storage quota
+    const isScopedRecordingPath = (p) =>
+      typeof p === 'string' && !p.includes('..') && !p.includes('\\') && p.startsWith(`recordings/${classId}/`);
+
     if (bucket) {
       for (const rec of recordingsToMerge) {
-        if (rec.storagePath && rec.storagePath !== destVideoPath) {
+        if (rec.storagePath && rec.storagePath !== destVideoPath && isScopedRecordingPath(rec.storagePath)) {
           try {
             const f = bucket.file(rec.storagePath);
             if (typeof f?.delete === 'function') {
@@ -724,7 +734,7 @@ export async function executeMergeLectureRecordings(
             console.warn(`[mergeLectureRecordings] Notice deleting intermediate segment ${rec.storagePath}:`, delErr.message);
           }
         }
-        if (rec.audioStoragePath && rec.audioStoragePath !== destAudioPath && rec.audioStoragePath !== destNormalizedAudioPath) {
+        if (rec.audioStoragePath && rec.audioStoragePath !== destAudioPath && rec.audioStoragePath !== destNormalizedAudioPath && isScopedRecordingPath(rec.audioStoragePath)) {
           try {
             const af = bucket.file(rec.audioStoragePath);
             if (typeof af?.delete === 'function') {

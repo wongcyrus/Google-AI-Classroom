@@ -137,14 +137,31 @@ describe('domainConfig Utility', () => {
     vi.unstubAllEnvs();
   });
 
-  it('correctly identifies passkey sharing whitelisted emails', () => {
-    expect(isPasskeySharingWhitelisted('cywong@vtc.edu.hk')).toBe(true);
-    expect(isPasskeySharingWhitelisted('t-cywong@stu.vtc.edu.hk')).toBe(true);
-    expect(isPasskeySharingWhitelisted('CYWONG@VTC.EDU.HK')).toBe(true);
+  it('defaults passkey sharing whitelist to empty unless configured via env var', async () => {
+    expect(PASSKEY_DEVICE_SHARING_WHITELIST).toEqual([]);
+    expect(isPasskeySharingWhitelisted('cywong@vtc.edu.hk')).toBe(false);
     expect(isPasskeySharingWhitelisted('student123@stu.vtc.edu.hk')).toBe(false);
     expect(isPasskeySharingWhitelisted('')).toBe(false);
     expect(isPasskeySharingWhitelisted(null)).toBe(false);
-    expect(PASSKEY_DEVICE_SHARING_WHITELIST).toContain('cywong@vtc.edu.hk');
+
+    vi.resetModules();
+    vi.stubEnv('VITE_PASSKEY_DEVICE_SHARING_WHITELIST', 'tester@vtc.edu.hk,t-tester@stu.vtc.edu.hk');
+    const configured = await import('./domainConfig');
+    expect(configured.isPasskeySharingWhitelisted('TESTER@VTC.EDU.HK')).toBe(true);
+    expect(configured.isPasskeySharingWhitelisted('t-tester@stu.vtc.edu.hk')).toBe(true);
+    expect(configured.isPasskeySharingWhitelisted('other@vtc.edu.hk')).toBe(false);
+    vi.unstubAllEnvs();
+  });
+
+  it('guards TEACHER_USERNAME_REGEX so student subdomain cannot spoof teacher role', async () => {
+    vi.resetModules();
+    vi.stubEnv('VITE_TEACHER_DOMAINS', 'vtc.edu.hk');
+    vi.stubEnv('VITE_STUDENT_DOMAINS', 'stu.vtc.edu.hk');
+    vi.stubEnv('VITE_TEACHER_USERNAME_REGEX', '^prof_');
+    const mod = await import('./domainConfig');
+    expect(mod.deriveRoleFromEmail('prof_spoof@stu.vtc.edu.hk')).toBe('student');
+    expect(mod.deriveRoleFromEmail('prof_real@vtc.edu.hk')).toBe('teacher');
+    vi.unstubAllEnvs();
   });
 });
 

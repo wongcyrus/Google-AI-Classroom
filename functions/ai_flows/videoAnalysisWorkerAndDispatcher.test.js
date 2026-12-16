@@ -351,7 +351,7 @@ describe('Video Analysis Dispatcher and Worker Full Flows', () => {
         data: {
           data: () => ({
             classId: 'CLASS_1',
-            videos: [{ studentUid: 's1', videoPath: 'videos/c1/s1.mp4' }],
+            videos: [{ studentUid: 's1', videoPath: 'videos/CLASS_1/s1.mp4' }],
             startTime: { toDate: () => new Date('2026-08-01T09:00:00Z') },
             endTime: { toDate: () => new Date('2026-08-01T10:00:00Z') },
           }),
@@ -373,7 +373,7 @@ describe('Video Analysis Dispatcher and Worker Full Flows', () => {
       const videos = Array.from({ length: 105 }, (_, i) => ({
         studentUid: `s_${i}`,
         studentEmail: `s_${i}@test.com`,
-        videoPath: `videos/c1/s_${i}.mp4`,
+        videoPath: `videos/CLASS_1/s_${i}.mp4`,
       }));
 
       const mockEvent = {

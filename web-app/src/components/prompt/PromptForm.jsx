@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import MDEditor from '@uiw/react-md-editor';
 import { auth } from '../../firebase-config';
+import { stripUnsafeHtmlPlugin } from '../../utils/markdownSanitizer';
 import {
   getPromptTypesByCategory,
   getPlaceholdersForPrompt,
@@ -289,6 +290,9 @@ const PromptForm = ({
               onChange={setPromptText}
               preview={isReadOnly ? 'preview' : 'edit'}
               hideToolbar={isReadOnly}
+              previewOptions={{
+                rehypePlugins: [stripUnsafeHtmlPlugin],
+              }}
               textareaProps={{ 
                 readOnly: isReadOnly,
                 placeholder: editorPlaceholder

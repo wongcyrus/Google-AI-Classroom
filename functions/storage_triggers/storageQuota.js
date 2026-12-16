@@ -270,12 +270,17 @@ export const recalculateStorageUsage = onCall({
     throw new HttpsError('invalid-argument', 'Missing classId.');
   }
 
-  // Authorization Check: Must be admin or teacher assigned to this specific class
-  let isAuthorizedTeacher = request.auth.token?.role === 'admin';
+  // Authorization Check: Must be admin or verified teacher assigned to this specific class
+  const isAdmin = request.auth.token?.role === 'admin';
+  if (!isAdmin && request.auth.token?.email_verified !== true) {
+    throw new HttpsError('permission-denied', 'Email verification is required.');
+  }
+  let isAuthorizedTeacher = isAdmin;
+  const hasTeacherRole = isAdmin || request.auth.token?.role === 'teacher';
   const callerUid = request.auth.uid;
   const callerEmail = (request.auth.token?.email || '').trim().toLowerCase();
 
-  if (!isAuthorizedTeacher && (callerUid || callerEmail)) {
+  if (!isAuthorizedTeacher && hasTeacherRole && (callerUid || callerEmail)) {
     try {
       const classDoc = await db.collection('classes').doc(classId).get();
       if (classDoc?.exists) {

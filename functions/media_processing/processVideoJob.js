@@ -479,12 +479,20 @@ export const processVideoJob = onDocumentCreated({ document: 'videoJobs/{jobId}'
         const timestamp = screenshot.timestamp.toDate();
         const date = formatInTimeZone(timestamp, timezone, 'yyyy-MM-dd');
         const time = formatInTimeZone(timestamp, timezone, 'HH:mm:ss');
-        const channelTag = screenshot.channel ? ` [${screenshot.channel.toUpperCase()}]` : '';
+        const escapeXml = (str = '') =>
+          String(str)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&apos;');
+        const channelTag = screenshot.channel ? ` [${String(screenshot.channel).toUpperCase()}]` : '';
         const text = `Date: ${date}, Time: ${time}, Class: ${classId}, Email: ${studentEmail}${channelTag}`;
+        const safeSvgText = escapeXml(text);
 
         const textHeight = 40;
 
-        const svgText = `<svg width="${width}" height="${textHeight}"><rect x="0" y="0" width="${width}" height="${textHeight}" fill="white"/><text x="10" y="25" font-family="sans-serif" font-size="16" fill="black">${text}</text></svg>`;
+        const svgText = `<svg width="${width}" height="${textHeight}"><rect x="0" y="0" width="${width}" height="${textHeight}" fill="white"/><text x="10" y="25" font-family="sans-serif" font-size="16" fill="black">${safeSvgText}</text></svg>`;
         const svgBuffer = Buffer.from(svgText);
 
         const tempOutputPath = filePath + ".tmp";
@@ -633,6 +641,7 @@ export const processVideoJob = onDocumentCreated({ document: 'videoJobs/{jobId}'
           studentUid,
           startTime,
           endTime,
+          internalSystemCall: true,
         }, { db, storage });
 
         if (audioMergeResult?.status === 'success') {
@@ -798,14 +807,8 @@ export const processVideoJob = onDocumentCreated({ document: 'videoJobs/{jobId}'
     const updatePayload = {
       status: 'failed',
       finishedAt: new Date(),
-      error: error.message,
-      errorStack: error.stack,
+      error: error.message || 'Video processing failed',
     };
-    if (error.ffmpegStderr) {
-      updatePayload.ffmpegError = error.ffmpegStderr;
-    } else {
-      updatePayload.ffmpegError = 'No specific ffmpeg stderr was captured. The error may have occurred before the ffmpeg process started (e.g., during image download or processing). See the \'error\' and \'errorStack\' fields for more details.';
-    }
     await jobRef.update(updatePayload);
     if (Boolean(jobData?.isTaskSubmission) && jobData?.taskId && studentUid) {
       try {

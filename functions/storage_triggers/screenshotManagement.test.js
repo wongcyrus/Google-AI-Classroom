@@ -102,7 +102,7 @@ describe('purgeClassTelemetryData', () => {
   it('rejects missing parameters', async () => {
     await expect(
       purgeClassTelemetryData({
-        auth: { uid: 'teacher1', token: { role: 'teacher' } },
+        auth: { uid: 'teacher1', token: { role: 'teacher', email_verified: true } },
         data: { classId: 'CLASS_1' },
       })
     ).rejects.toThrow('The function must be called with classId, startDate, and endDate.');
@@ -116,7 +116,7 @@ describe('purgeClassTelemetryData', () => {
 
     await expect(
       purgeClassTelemetryData({
-        auth: { uid: 'student123', token: { role: 'student', email: 'student@school.edu' } },
+        auth: { uid: 'student123', token: { role: 'student', email: 'student@school.edu', email_verified: true } },
         data: { classId: 'CLASS_1', startDate: '2026-08-01', endDate: '2026-08-02' },
       })
     ).rejects.toThrow('Only teachers assigned to this class can purge session telemetry data.');
@@ -128,7 +128,7 @@ describe('purgeClassTelemetryData', () => {
 
     await expect(
       purgeClassTelemetryData({
-        auth: { uid: 'other_teacher', token: { role: 'teacher', email: 'other@school.edu' } },
+        auth: { uid: 'other_teacher', token: { role: 'teacher', email: 'other@school.edu', email_verified: true } },
         data: { classId: 'CLASS_1', startDate: '2026-08-01', endDate: '2026-08-02' },
       })
     ).rejects.toThrow('Only teachers assigned to this class can purge session telemetry data.');
@@ -167,7 +167,7 @@ describe('purgeClassTelemetryData', () => {
     });
 
     const result = await purgeClassTelemetryData({
-      auth: { uid: 'teacher1', token: { role: 'teacher' } },
+      auth: { uid: 'teacher1', token: { role: 'teacher', email_verified: true } },
       data: {
         classId: 'CLASS_1',
         startDate: '2026-08-01T00:00:00Z',
@@ -196,7 +196,7 @@ describe('purgeClassTelemetryData', () => {
 
     await expect(
       purgeClassTelemetryData({
-        auth: { uid: 'teacher1', token: { role: 'teacher' } },
+        auth: { uid: 'teacher1', token: { role: 'teacher', email_verified: true } },
         data: {
           classId: 'CLASS_1',
           startDate: '2026-08-01T00:00:00Z',
@@ -241,7 +241,7 @@ describe('purgeClassTelemetryData', () => {
     });
 
     const result = await purgeClassTelemetryData({
-      auth: { uid: 'teacher1', token: { role: 'teacher' } },
+      auth: { uid: 'teacher1', token: { role: 'teacher', email_verified: true } },
       data: {
         classId: 'CLASS_1',
         startDate: '2026-08-01T00:00:00Z',
@@ -272,7 +272,7 @@ describe('purgeClassTelemetryData', () => {
     });
 
     const result = await purgeClassTelemetryData({
-      auth: { uid: 'teacher1', token: { role: 'teacher' } },
+      auth: { uid: 'teacher1', token: { role: 'teacher', email_verified: true } },
       data: {
         classId: 'CLASS_1',
         startDate: '2026-08-01T00:00:00Z',
@@ -312,7 +312,7 @@ describe('purgeClassTelemetryData', () => {
     });
 
     const result = await purgeClassTelemetryData({
-      auth: { uid: 'teacher1', token: { role: 'teacher' } },
+      auth: { uid: 'teacher1', token: { role: 'teacher', email_verified: true } },
       data: {
         classId: 'CLASS_1',
         startDate: '2026-08-01T00:00:00Z',
@@ -355,7 +355,7 @@ describe('purgeClassTelemetryData', () => {
     mockBucket.getFiles.mockResolvedValue([[]]);
 
     const result = await purgeClassTelemetryData({
-      auth: { uid: 'teacher1', token: { role: 'teacher' } },
+      auth: { uid: 'teacher1', token: { role: 'teacher', email_verified: true } },
       data: {
         classId: 'CLASS_1',
         startDate: '2026-08-01T00:00:00Z',
@@ -415,7 +415,7 @@ describe('purgeClassTelemetryData', () => {
     });
 
     const result = await purgeClassTelemetryData({
-      auth: { uid: 'teacher1', token: { role: 'teacher' } },
+      auth: { uid: 'teacher1', token: { role: 'teacher', email_verified: true } },
       data: {
         classId: 'CLASS_1',
         startDate: '2026-08-01T00:00:00Z',
@@ -450,7 +450,7 @@ describe('purgeClassTelemetryData', () => {
     });
 
     const result = await purgeClassTelemetryData({
-      auth: { uid: 'teacher1', token: { role: 'teacher' } },
+      auth: { uid: 'teacher1', token: { role: 'teacher', email_verified: true } },
       data: {
         classId: 'CLASS_1',
         startDate: '2026-08-01T00:00:00Z',
@@ -470,7 +470,7 @@ describe('purgeClassTelemetryData', () => {
     });
 
     const result = await purgeClassTelemetryData({
-      auth: { uid: 'teacher_sub', token: { email: 'instructor@school.edu' } },
+      auth: { uid: 'teacher_sub', token: { role: 'teacher', email: 'instructor@school.edu', email_verified: true } },
       data: {
         classId: 'CLASS_1',
         startDate: '2026-08-01T00:00:00Z',
@@ -511,7 +511,7 @@ describe('purgeClassTelemetryData', () => {
     });
 
     const result = await purgeClassTelemetryData({
-      auth: { uid: 'teacher1', token: { role: 'teacher' } },
+      auth: { uid: 'teacher1', token: { role: 'teacher', email_verified: true } },
       data: {
         classId: 'CLASS_1',
         startDate: '2026-08-01T00:00:00Z',
@@ -582,7 +582,7 @@ describe('purgeClassTelemetryData', () => {
     });
 
     const result = await purgeClassTelemetryData({
-      auth: { uid: 'teacher1', token: { role: 'teacher' } },
+      auth: { uid: 'teacher1', token: { role: 'teacher', email_verified: true } },
       data: {
         classId: 'CLASS_1',
         startDate: '2026-08-01T00:00:00Z',

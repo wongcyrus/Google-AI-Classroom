@@ -2,6 +2,7 @@ import './firebase.js';
 import { onDocumentCreated } from 'firebase-functions/v2/firestore';
 import { getStorage } from 'firebase-admin/storage';
 import { getFirestore, Timestamp } from 'firebase-admin/firestore';
+import { getAuth } from 'firebase-admin/auth';
 import { FUNCTION_REGION } from './config.js';
 import path from 'path';
 import os from 'os';
@@ -73,9 +74,40 @@ export const processReportJob = onDocumentCreated(
       const startTimestamp = Timestamp.fromDate(startDate);
       const endTimestamp = Timestamp.fromDate(endDate);
 
-      // 1. Fetch Class Data
+      // 1. Fetch Class Data & verify requester authorization
       const classDoc = await db.doc(`classes/${classId}`).get();
       const classInfo = classDoc.exists ? classDoc.data() : { name: classId };
+
+      let verifiedRecipientEmail = '';
+      if (requesterUid) {
+        try {
+          const authUser = await getAuth().getUser(requesterUid);
+          const authEmailNorm = String(authUser.email || '').trim().toLowerCase();
+          const isAdminUser = authUser.customClaims?.role === 'admin';
+          const hasTeacherRole = isAdminUser || authUser.customClaims?.role === 'teacher';
+          const isClassTeacher = hasTeacherRole && Boolean(
+            (Array.isArray(classInfo?.teacherEmails) &&
+              classInfo.teacherEmails.some((e) => typeof e === 'string' && e.trim().toLowerCase() === authEmailNorm)) ||
+            (classInfo?.teachers && typeof classInfo.teachers === 'object' && (
+              Boolean(classInfo.teachers[requesterUid]) ||
+              Object.values(classInfo.teachers).some((v) => typeof v === 'string' && v.trim().toLowerCase() === authEmailNorm)
+            )) ||
+            classInfo?.teacherUid === requesterUid ||
+            classInfo?.ownerUid === requesterUid ||
+            classInfo?.createdBy === requesterUid ||
+            (typeof classInfo?.teacherEmail === 'string' && classInfo.teacherEmail.trim().toLowerCase() === authEmailNorm)
+          );
+          if (!isAdminUser && !isClassTeacher) {
+            throw new Error(`Requester ${requesterUid} is not authorized to generate incident dossiers for class ${classId}.`);
+          }
+          if (authUser.email && (isAdminUser || authUser.emailVerified)) {
+            verifiedRecipientEmail = authUser.email;
+          }
+        } catch (authErr) {
+          if (authErr.message?.includes('not authorized')) throw authErr;
+          console.warn(`[processReportJob] Could not resolve Auth user ${requesterUid}:`, authErr.message);
+        }
+      }
 
       // 2. Fetch Students & Student Properties (support classInfo.students map/array, subcollection, and studentProperties)
       const studentMap = {};
@@ -486,10 +518,10 @@ export const processReportJob = onDocumentCreated(
         },
       });
 
-      // 7. Send Notification Email if requesterEmail provided
-      if (requesterEmail) {
+      // 7. Send Notification Email strictly to verified Auth email of requesterUid (never unverified client requesterEmail)
+      if (verifiedRecipientEmail) {
         await db.collection('mails').add({
-          to: requesterEmail,
+          to: verifiedRecipientEmail,
           message: {
             subject: `🎓 Exam Incident Dossier Ready: ${classInfo.name || classId}`,
             text: `Hello,\n\nYour official proctoring incident dossier for ${classInfo.name || classId} (${startDate.toLocaleDateString()}) is ready.\n\nDownload Word Document (.docx): ${docxDownloadUrl || 'N/A'}\nDownload CSV Log: ${csvDownloadUrl || 'N/A'}\n\nLinks are valid for 7 days.\n\nBest regards,\nGoogle AI Classroom`,

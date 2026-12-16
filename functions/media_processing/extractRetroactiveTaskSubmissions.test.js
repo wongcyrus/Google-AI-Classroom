@@ -323,7 +323,7 @@ describe('extractRetroactiveTaskSubmissions', () => {
         windowType: 'relative_offset',
         startOffsetSeconds: 300,
         endOffsetSeconds: 900,
-        auth: { uid: 'teacher_1', token: { role: 'teacher' } },
+        auth: { uid: 'teacher_1', token: { role: 'teacher', email_verified: true } },
         dbInstance: mockDb,
         bucketInstance: mockBucket,
       });
@@ -424,7 +424,7 @@ describe('extractRetroactiveTaskSubmissions', () => {
         endTime: '2026-09-10T09:45:00Z',
         lessonId: 'lesson_101',
         sessionDate: '2026-09-10',
-        auth: { uid: 'teacher_1', token: { role: 'teacher' } },
+        auth: { uid: 'teacher_1', token: { role: 'teacher', email_verified: true } },
         dbInstance: mockDb,
         bucketInstance: mockBucket,
       });
@@ -481,7 +481,7 @@ describe('extractRetroactiveTaskSubmissions', () => {
       const summary = await executeExtractRetroactiveTaskSubmissions({
         classId: 'c1',
         taskId: 'task_map',
-        auth: { uid: 'teacher_1', token: { role: 'teacher' } },
+        auth: { uid: 'teacher_1', token: { role: 'teacher', email_verified: true } },
         dbInstance: mockDb,
         bucketInstance: {},
       });
@@ -531,7 +531,7 @@ describe('extractRetroactiveTaskSubmissions', () => {
       const handler = extractRetroactiveTaskSubmissions.run || extractRetroactiveTaskSubmissions;
       await expect(
         handler({
-          auth: { uid: 'teacher_1', token: { role: 'teacher', email: 'teacher@vtc.edu.hk' } },
+          auth: { uid: 'teacher_1', token: { role: 'teacher', email: 'teacher@vtc.edu.hk', email_verified: true } },
           data: { classId: 'non-existent-class', taskId: 't1' },
         })
       ).rejects.toThrow(/not found/);

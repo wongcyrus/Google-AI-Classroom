@@ -41,6 +41,7 @@ const {
     handleInitiateDesktopLoginSession: vi.fn().mockResolvedValue({ session: 's1' }),
     handleGetDesktopLoginPasskeyOptions: vi.fn().mockResolvedValue({ options: {} }),
     handleVerifyDesktopLoginPasskey: vi.fn().mockResolvedValue({ verified: true }),
+    handleClaimDesktopLoginToken: vi.fn().mockResolvedValue({ status: 'authorized', customToken: 'tok-1' }),
     handleRequestTeacherPasskeyBypass: vi.fn().mockResolvedValue({ bypass: true }),
     handleApproveTeacherPasskeyBypass: vi.fn().mockResolvedValue({ approved: true }),
     handleVerifyTeacherPasskeyBypassPin: vi.fn().mockResolvedValue({ verified: true }),
@@ -128,6 +129,7 @@ vi.mock('./passkeyFlows.js', () => ({
   handleInitiateDesktopLoginSession: mockHandlers.handleInitiateDesktopLoginSession,
   handleGetDesktopLoginPasskeyOptions: mockHandlers.handleGetDesktopLoginPasskeyOptions,
   handleVerifyDesktopLoginPasskey: mockHandlers.handleVerifyDesktopLoginPasskey,
+  handleClaimDesktopLoginToken: mockHandlers.handleClaimDesktopLoginToken,
   handleRequestTeacherPasskeyBypass: mockHandlers.handleRequestTeacherPasskeyBypass,
   handleApproveTeacherPasskeyBypass: mockHandlers.handleApproveTeacherPasskeyBypass,
   handleVerifyTeacherPasskeyBypassPin: mockHandlers.handleVerifyTeacherPasskeyBypassPin,
@@ -202,6 +204,7 @@ import {
   initiateDesktopLoginSession,
   getDesktopLoginPasskeyOptions,
   verifyDesktopLoginPasskey,
+  claimDesktopLoginToken,
   requestTeacherPasskeyBypass,
   approveTeacherPasskeyBypass,
   verifyTeacherPasskeyBypassPin,
@@ -221,6 +224,8 @@ describe('AI Flows Index Callables and Dispatches (functions/ai_flows/index.mjs)
         ownerUid: 't1',
         teachers: { t1: true, teacher_1: true },
         teacherEmails: ['prof@school.edu'],
+        students: { s1: 's1@stu.edu', student_1: 'student_1@stu.edu' },
+        studentEmails: ['s1@stu.edu', 'student_1@stu.edu'],
       }),
     });
   });
@@ -228,22 +233,26 @@ describe('AI Flows Index Callables and Dispatches (functions/ai_flows/index.mjs)
   describe('Genkit flow auth policies', () => {
     it('verifies authPolicy on analyzeImage and analyzeAllImages', () => {
       const authPolicyImg = analyzeImage.__opts.authPolicy;
-      expect(authPolicyImg({ token: { role: 'teacher' } })).toBe(true);
+      expect(authPolicyImg({ token: { role: 'teacher', email_verified: true } })).toBe(true);
+      expect(authPolicyImg({ token: { role: 'teacher', email_verified: false } })).toBe(false);
       expect(authPolicyImg({ token: { role: 'admin' } })).toBe(true);
-      expect(authPolicyImg({ token: { role: 'student' } })).toBe(false);
+      expect(authPolicyImg({ token: { role: 'student', email_verified: true } })).toBe(false);
 
       const authPolicyAll = analyzeAllImages.__opts.authPolicy;
-      expect(authPolicyAll({ token: { role: 'teacher' } })).toBe(true);
-      expect(authPolicyAll({ token: { role: 'student' } })).toBe(false);
+      expect(authPolicyAll({ token: { role: 'teacher', email_verified: true } })).toBe(true);
+      expect(authPolicyAll({ token: { role: 'teacher' } })).toBe(false);
+      expect(authPolicyAll({ token: { role: 'student', email_verified: true } })).toBe(false);
     });
 
     it('verifies authPolicy on analyzeFaceFallback and analyzeAudio', () => {
       const authFace = analyzeFaceFallback.__opts.authPolicy;
-      expect(authFace({ uid: 'user_1' })).toBe(true);
+      expect(authFace({ uid: 'user_1', token: { email_verified: true } })).toBe(true);
+      expect(authFace({ uid: 'user_1', token: { email_verified: false } })).toBe(false);
       expect(authFace(null)).toBe(false);
 
       const authAud = analyzeAudio.__opts.authPolicy;
-      expect(authAud({ uid: 'user_1' })).toBe(true);
+      expect(authAud({ uid: 'user_1', token: { email_verified: true } })).toBe(true);
+      expect(authAud({ uid: 'user_1' })).toBe(false);
       expect(authAud(null)).toBe(false);
     });
   });
@@ -251,15 +260,15 @@ describe('AI Flows Index Callables and Dispatches (functions/ai_flows/index.mjs)
   describe('Bingo callables & task dispatches', () => {
     it('triggerBingoCheck enforces teacher role and delegates', async () => {
       await expect(
-        triggerBingoCheck({ auth: { uid: 's1', token: { role: 'student' } }, data: { classId: 'C1' } })
+        triggerBingoCheck({ auth: { uid: 's1', token: { role: 'student', email_verified: true } }, data: { classId: 'C1' } })
       ).rejects.toThrow(/Only teachers/);
 
       await expect(
-        triggerBingoCheck({ auth: { uid: 'other_teacher', token: { role: 'teacher' } }, data: { classId: 'C1' } })
+        triggerBingoCheck({ auth: { uid: 'other_teacher', token: { role: 'teacher', email_verified: true } }, data: { classId: 'C1' } })
       ).rejects.toThrow(/Only teachers assigned to this class/);
 
       const res = await triggerBingoCheck({
-        auth: { uid: 't1', token: { role: 'teacher' } },
+        auth: { uid: 't1', token: { role: 'teacher', email_verified: true } },
         data: { classId: 'C1' },
       });
       expect(res).toEqual({ status: 'ok' });
@@ -268,24 +277,24 @@ describe('AI Flows Index Callables and Dispatches (functions/ai_flows/index.mjs)
 
     it('cancelActiveBingo enforces teacher role and delegates', async () => {
       await expect(
-        cancelActiveBingo({ auth: { uid: 's1', token: { role: 'student' } }, data: { classId: 'C1' } })
+        cancelActiveBingo({ auth: { uid: 's1', token: { role: 'student', email_verified: true } }, data: { classId: 'C1' } })
       ).rejects.toThrow(/Only teachers/);
 
       const res = await cancelActiveBingo({
-        auth: { uid: 't1', token: { role: 'teacher' } },
+        auth: { uid: 't1', token: { role: 'teacher', email_verified: true } },
         data: { classId: 'C1' },
       });
       expect(res).toEqual({ status: 'cancelled' });
       expect(mockHandlers.cancelActiveBingoFlow).toHaveBeenCalledWith({ classId: 'C1' });
     });
 
-    it('submitBingoAnswer enforces authenticated user and delegates', async () => {
+    it('submitBingoAnswer enforces authenticated verified user and delegates', async () => {
       await expect(
         submitBingoAnswer({ auth: null, data: {} })
       ).rejects.toThrow(/User must be authenticated/);
 
       const res = await submitBingoAnswer({
-        auth: { uid: 'student_1' },
+        auth: { uid: 'student_1', token: { role: 'student', email_verified: true } },
         data: { classId: 'C1', bingoId: 'B1', selectedIndex: 2 },
       });
       expect(res).toEqual({ status: 'submitted' });
@@ -296,11 +305,11 @@ describe('AI Flows Index Callables and Dispatches (functions/ai_flows/index.mjs)
 
     it('generateQuestionBankAi enforces teacher role and delegates', async () => {
       await expect(
-        generateQuestionBankAi({ auth: { uid: 's1', token: { role: 'student' } }, data: {} })
+        generateQuestionBankAi({ auth: { uid: 's1', token: { role: 'student', email_verified: true } }, data: {} })
       ).rejects.toThrow(/Only teachers/);
 
       const res = await generateQuestionBankAi({
-        auth: { uid: 't1', token: { role: 'teacher' } },
+        auth: { uid: 't1', token: { role: 'teacher', email_verified: true } },
         data: { topic: 'Math', count: 5, classId: 'C1' },
       });
       expect(res).toEqual({ questions: [] });
@@ -334,7 +343,7 @@ describe('AI Flows Index Callables and Dispatches (functions/ai_flows/index.mjs)
 
     it('allows teacher by role and delegates', async () => {
       const res = await translateTeacherSpeech({
-        auth: { uid: 'teacher_1', token: { role: 'teacher', email: 'prof@school.edu' } },
+        auth: { uid: 'teacher_1', token: { role: 'teacher', email: 'prof@school.edu', email_verified: true } },
         data: { classId: 'C1', text: 'Hello class' },
       });
       expect(res).toEqual({ translations: {} });
@@ -350,7 +359,7 @@ describe('AI Flows Index Callables and Dispatches (functions/ai_flows/index.mjs)
       });
 
       const res = await translateTeacherSpeech({
-        auth: { uid: 'sub_1', token: { email: 'sub@school.edu' } },
+        auth: { uid: 'sub_1', token: { role: 'teacher', email: 'sub@school.edu', email_verified: true } },
         data: { classId: 'C1', text: 'Good morning' },
       });
       expect(res).toEqual({ translations: {} });
@@ -364,7 +373,7 @@ describe('AI Flows Index Callables and Dispatches (functions/ai_flows/index.mjs)
 
       await expect(
         translateTeacherSpeech({
-          auth: { uid: 'student_1', token: { role: 'student', email: 'stu@school.edu' } },
+          auth: { uid: 'student_1', token: { role: 'student', email: 'stu@school.edu', email_verified: true } },
           data: { classId: 'C1', text: 'Hello' },
         })
       ).rejects.toThrow(/Only teachers/);
@@ -376,7 +385,7 @@ describe('AI Flows Index Callables and Dispatches (functions/ai_flows/index.mjs)
       await expect(requestPasskeyPairingToken({ auth: null, data: {} })).rejects.toThrow(/authenticated/);
 
       const res = await requestPasskeyPairingToken({
-        auth: { uid: 's1', token: { email: 's1@stu.edu' } },
+        auth: { uid: 's1', token: { email: 's1@stu.edu', email_verified: true } },
         data: { classId: 'C1' },
       });
       expect(res).toEqual({ token: 'pair1' });
@@ -384,13 +393,13 @@ describe('AI Flows Index Callables and Dispatches (functions/ai_flows/index.mjs)
 
     it('delegates registration options and verification', async () => {
       const resOpt = await getPasskeyRegistrationOptions({
-        auth: { uid: 's1' },
+        auth: { uid: 's1', token: { email_verified: true } },
         data: { pairingToken: 'pt1' },
       });
       expect(resOpt).toEqual({ options: {} });
 
       const resVer = await verifyPasskeyRegistration({
-        auth: { uid: 's1' },
+        auth: { uid: 's1', token: { email_verified: true } },
         data: { pairingToken: 'pt1', attestationResponse: {} },
       });
       expect(resVer).toEqual({ verified: true });
@@ -408,7 +417,7 @@ describe('AI Flows Index Callables and Dispatches (functions/ai_flows/index.mjs)
       await expect(claimInPersonAttendance({ auth: null, data: {} })).rejects.toThrow(/authenticated/);
 
       const resClaim = await claimInPersonAttendance({
-        auth: { uid: 's1' },
+        auth: { uid: 's1', token: { email_verified: true } },
         data: { classId: 'C1', bingoId: 'B1' },
       });
       expect(resClaim).toEqual({ claimed: true });
@@ -416,14 +425,14 @@ describe('AI Flows Index Callables and Dispatches (functions/ai_flows/index.mjs)
       // Override rejection for student
       await expect(
         verifyInPersonAttendanceOverride({
-          auth: { uid: 's1', token: { role: 'student' } },
+          auth: { uid: 's1', token: { role: 'student', email_verified: true } },
           data: { classId: 'C1' },
         })
       ).rejects.toThrow(/Only teachers/);
 
       // Override allowed for teacher
       const resOverride = await verifyInPersonAttendanceOverride({
-        auth: { uid: 't1', token: { role: 'teacher' } },
+        auth: { uid: 't1', token: { role: 'teacher', email_verified: true } },
         data: { classId: 'C1', studentUid: 's1' },
       });
       expect(resOverride).toEqual({ override: true });
@@ -434,87 +443,99 @@ describe('AI Flows Index Callables and Dispatches (functions/ai_flows/index.mjs)
 
       await expect(
         getStudentPasskeyStatus({
-          auth: { uid: 's1', token: { role: 'student' } },
+          auth: { uid: 's1', token: { role: 'student', email_verified: true } },
           data: { studentUid: 's2', classId: 'C1' },
         })
       ).rejects.toThrow(/Only assigned teachers/);
 
       const res = await getStudentPasskeyStatus({
-        auth: { uid: 's1' },
+        auth: { uid: 's1', token: { email_verified: true } },
         data: {},
       });
       expect(res).toEqual({ status: 'paired' });
     });
 
-    it('resetStudentPasskey enforces teacher or whitelisted self-reset', async () => {
+    it('resetStudentPasskey enforces class-scoped teacher authorization', async () => {
       await expect(resetStudentPasskey({ auth: null, data: {} })).rejects.toThrow(/authenticated/);
       await expect(
-        resetStudentPasskey({ auth: { uid: 'u1' }, data: {} })
+        resetStudentPasskey({ auth: { uid: 'u1', token: { email_verified: true } }, data: {} })
       ).rejects.toThrow(/Missing studentUid/);
 
       // Student attempting self-reset without whitelist
       await expect(
         resetStudentPasskey({
-          auth: { uid: 's1', token: { role: 'student', email: 's1@school.edu' } },
+          auth: { uid: 's1', token: { role: 'student', email: 's1@school.edu', email_verified: true } },
           data: { studentUid: 's1', classId: 'C1' },
         })
-      ).rejects.toThrow(/Students cannot self-unlink/);
+      ).rejects.toThrow(/Only teachers assigned to this class/);
 
-      // Teacher reset
+      // Teacher reset for enrolled student
       const res = await resetStudentPasskey({
-        auth: { uid: 't1', token: { role: 'teacher' } },
+        auth: { uid: 't1', token: { role: 'teacher', email_verified: true } },
         data: { studentUid: 's1', classId: 'C1' },
       });
       expect(res).toEqual({ reset: true });
     });
 
-    it('desktop login session flows', async () => {
+    it('desktop login session flows including claimDesktopLoginToken', async () => {
       expect(await initiateDesktopLoginSession({ data: {} })).toEqual({ session: 's1' });
       expect(await getDesktopLoginPasskeyOptions({ data: {} })).toEqual({ options: {} });
       expect(await verifyDesktopLoginPasskey({ data: {} })).toEqual({ verified: true });
+      expect(await claimDesktopLoginToken({ data: { sessionId: 's1', pollSecret: 'sec' } })).toEqual({
+        status: 'authorized',
+        customToken: 'tok-1',
+      });
     });
 
     it('teacher bypass flows: request, approve, verifyPin', async () => {
+      await expect(
+        requestTeacherPasskeyBypass({ auth: null, data: { classId: 'C1' } })
+      ).rejects.toThrow(/authenticated/);
+
       const reqRes = await requestTeacherPasskeyBypass({
-        auth: { uid: 's1' },
+        auth: { uid: 's1', token: { role: 'student', email: 's1@stu.edu', email_verified: true } },
         data: { classId: 'C1', deskNumber: 'D1' },
       });
       expect(reqRes).toEqual({ bypass: true });
 
       await expect(
         approveTeacherPasskeyBypass({
-          auth: { uid: 's1', token: { role: 'student' } },
+          auth: { uid: 's1', token: { role: 'student', email_verified: true } },
           data: { classId: 'C1' },
         })
       ).rejects.toThrow(/Only teachers/);
 
       const appRes = await approveTeacherPasskeyBypass({
-        auth: { uid: 't1', token: { role: 'teacher' } },
+        auth: { uid: 't1', token: { role: 'teacher', email_verified: true } },
         data: { classId: 'C1', studentUid: 's1' },
       });
       expect(appRes).toEqual({ approved: true });
 
+      await expect(
+        verifyTeacherPasskeyBypassPin({ auth: null, data: { classId: 'C1', pin: '1234' } })
+      ).rejects.toThrow(/authenticated/);
+
       const pinRes = await verifyTeacherPasskeyBypassPin({
-        auth: { uid: 's1' },
+        auth: { uid: 's1', token: { role: 'student', email: 's1@stu.edu', email_verified: true } },
         data: { classId: 'C1', pin: '1234' },
       });
       expect(pinRes).toEqual({ verified: true });
     });
 
-    it('toggleStudentPasskeyExemption allows teacher and rejects others', async () => {
+    it('toggleStudentPasskeyExemption allows teacher for enrolled student and rejects others', async () => {
       await expect(
         toggleStudentPasskeyExemption({ auth: null, data: {} })
       ).rejects.toThrow(/authenticated/);
 
       await expect(
         toggleStudentPasskeyExemption({
-          auth: { uid: 's1', token: { role: 'student' } },
-          data: { classId: 'C1' },
+          auth: { uid: 's1', token: { role: 'student', email_verified: true } },
+          data: { classId: 'C1', studentUid: 's1' },
         })
       ).rejects.toThrow(/Only teachers/);
 
       const res = await toggleStudentPasskeyExemption({
-        auth: { uid: 't1', token: { role: 'teacher' } },
+        auth: { uid: 't1', token: { role: 'teacher', email_verified: true } },
         data: { classId: 'C1', studentUid: 's1', exempt: true },
       });
       expect(res).toEqual({ exempt: true });
@@ -523,36 +544,39 @@ describe('AI Flows Index Callables and Dispatches (functions/ai_flows/index.mjs)
     it('lecture QR session and reconciliation callables', async () => {
       await expect(
         createLectureBingoSession({
-          auth: { uid: 's1', token: { role: 'student' } },
+          auth: { uid: 's1', token: { role: 'student', email_verified: true } },
           data: { classId: 'C1' },
         })
       ).rejects.toThrow(/Only instructors/);
 
       const resCreate = await createLectureBingoSession({
-        auth: { uid: 't1', token: { role: 'teacher' } },
-        data: { classId: 'C1', timeLimitSeconds: 30 },
+        auth: { uid: 't1', token: { role: 'teacher', email_verified: true } },
+        data: { classId: 'C1', timeLimitSeconds: 30, rotationIntervalSeconds: 10 },
       });
       expect(resCreate).toEqual({ created: true });
+      expect(mockHandlers.handleCreateLectureBingoSession).toHaveBeenCalledWith(
+        expect.objectContaining({ rotationIntervalSeconds: 10 })
+      );
 
       expect(await getLecturePasskeyAuthOptions({ data: {} })).toEqual({ options: {} });
       expect(await verifyLecturePasskeyAuth({ data: {} })).toEqual({ verified: true });
 
       await expect(
         reconcileLectureRecordings({
-          auth: { uid: 's1', token: { role: 'student' } },
+          auth: { uid: 's1', token: { role: 'student', email_verified: true } },
           data: { classId: 'C1' },
         })
       ).rejects.toThrow(/Only teachers/);
 
       await expect(
         reconcileLectureRecordings({
-          auth: { uid: 'other_teacher', token: { role: 'teacher' } },
+          auth: { uid: 'other_teacher', token: { role: 'teacher', email_verified: true } },
           data: { classId: 'C1' },
         })
       ).rejects.toThrow(/Only teachers/);
 
       const resRec = await reconcileLectureRecordings({
-        auth: { uid: 't1', token: { role: 'teacher' } },
+        auth: { uid: 't1', token: { role: 'teacher', email_verified: true } },
         data: { classId: 'C1' },
       });
       expect(resRec).toEqual({ reconciled: true });

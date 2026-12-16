@@ -310,7 +310,7 @@ describe('projectMeetingFlows', () => {
     const result = await handleAnalyzeProjectMeeting({
       classId: 'it114115',
       meetingId: 'm_wk5',
-      auth: { uid: 'teacher_1', token: { email: 'cywong@vtc.edu.hk', role: 'teacher' } },
+      auth: { uid: 'teacher_1', token: { email: 'cywong@vtc.edu.hk', role: 'teacher', email_verified: true } },
     });
 
     expect(result.success).toBe(true);
@@ -366,7 +366,7 @@ describe('projectMeetingFlows', () => {
           ],
         },
       ],
-      auth: { uid: 'teacher_1', token: { email: 'cywong@vtc.edu.hk', role: 'teacher' } },
+      auth: { uid: 'teacher_1', token: { email: 'cywong@vtc.edu.hk', role: 'teacher', email_verified: true } },
     });
 
     expect(res.success).toBe(true);
@@ -453,7 +453,7 @@ describe('projectMeetingFlows', () => {
           data: () => ({
             groupId: 'g1',
             weekNumber: 6,
-            audioStoragePath: 'gs://test-bucket/clip_long.webm',
+            audioStoragePath: 'projectMeetings/c1/g1/m_long/clip_long.webm',
             durationSeconds: 1200,
             weeklyLogs: [
               {
@@ -524,7 +524,7 @@ describe('projectMeetingFlows', () => {
     const res = await handleAnalyzeProjectMeeting({
       classId: 'c1',
       meetingId: 'm_long',
-      auth: { uid: 't1', token: { email: 't1@vtc.edu.hk', role: 'teacher' } },
+      auth: { uid: 't1', token: { email: 't1@vtc.edu.hk', role: 'teacher', email_verified: true } },
     });
     expect(res.success).toBe(true);
     expect(res.keyInsights.executiveSummary).toContain('Non-JSON summary text');
@@ -535,7 +535,7 @@ describe('projectMeetingFlows', () => {
       handleAnalyzeProjectMeeting({
         classId: 'c1',
         meetingId: 'm_long',
-        auth: { uid: 't1', token: { email: 't1@vtc.edu.hk', role: 'teacher' } },
+        auth: { uid: 't1', token: { email: 't1@vtc.edu.hk', role: 'teacher', email_verified: true } },
       })
     ).rejects.toThrow(/Vertex quota exceeded/);
   });
@@ -555,7 +555,7 @@ describe('projectMeetingFlows', () => {
             groupId: 'grp_a04',
             weekNumber: 11,
             audioClips: [
-              { clipId: 'c1', storagePath: 'voice_empty.webm', durationSeconds: 1, fileSize: 0 },
+              { clipId: 'c1', storagePath: 'projectMeetings/c1/g1/m1/voice_empty.webm', durationSeconds: 1, fileSize: 0 },
             ],
           }),
         };
@@ -566,7 +566,7 @@ describe('projectMeetingFlows', () => {
     const res = await handleAnalyzeProjectMeeting({
       classId: 'c1',
       meetingId: 'm_empty_clip',
-      auth: { uid: 't1', token: { email: 't1@vtc.edu.hk', role: 'teacher' } },
+      auth: { uid: 't1', token: { email: 't1@vtc.edu.hk', role: 'teacher', email_verified: true } },
     });
 
     expect(res.success).toBe(false);
@@ -613,13 +613,13 @@ describe('projectMeetingFlows', () => {
       if (path === 'classes/c_quota') return { exists: true, data: () => ({ ownerUid: 't_q', aiQuota: 5 }) };
       if (path === 'classes/c_quota/metadata/ai') return { exists: true, data: () => ({ aiUsedQuota: 5 }) };
       if (path === 'classes/c_quota/projectMeetings/m_q') {
-        return { exists: true, data: () => ({ audioClips: [{ storagePath: 'a.webm' }] }) };
+        return { exists: true, data: () => ({ audioClips: [{ storagePath: 'projectMeetings/c_quota/g1/m_q/a.webm' }] }) };
       }
       return { exists: false };
     });
     await expect(
       analyzeProjectMeeting.run({
-        auth: { uid: 't_q', token: { role: 'teacher' } },
+        auth: { uid: 't_q', token: { role: 'teacher', email_verified: true } },
         data: { classId: 'c_quota', meetingId: 'm_q' },
       })
     ).rejects.toThrow(/Monthly AI quota exceeded/);
@@ -640,7 +640,7 @@ describe('projectMeetingFlows', () => {
     });
 
     const okRes = await analyzeProjectMeeting.run({
-      auth: { uid: 'cosup_1', token: { email: 'cosup@vtc.edu.hk', role: 'student' } },
+      auth: { uid: 'cosup_1', token: { email: 'cosup@vtc.edu.hk', role: 'teacher', email_verified: true } },
       data: {
         classId: 'c1',
         mode: 'prepare_log_questions',
@@ -716,7 +716,7 @@ describe('projectMeetingFlows', () => {
         handleEmailProjectMeetingReport({
           classId: 'c1',
           meetingId: 'm1',
-          auth: { uid: 'sup_1', token: { email: 'sup@vtc.edu.hk', role: 'teacher' } },
+          auth: { uid: 'sup_1', token: { email: 'sup@vtc.edu.hk', role: 'teacher', email_verified: true } },
         })
       ).rejects.toThrow(/SMTP password is not configured/);
 
@@ -754,7 +754,7 @@ describe('projectMeetingFlows', () => {
       const res = await handleEmailProjectMeetingReport({
         classId: 'c1',
         meetingId: 'm1',
-        auth: { uid: 'teacher_1', token: { email: 'teacher@vtc.edu.hk', role: 'teacher' } },
+        auth: { uid: 'teacher_1', token: { email: 'teacher@vtc.edu.hk', role: 'teacher', email_verified: true } },
       });
 
       expect(res.success).toBe(true);
@@ -944,7 +944,7 @@ describe('projectMeetingFlows', () => {
       const res = await handleAnalyzeProjectMeeting({
         classId: 'c1',
         meetingId: 'm_moved',
-        auth: { uid: 'teacher_1', token: { email: 'teacher@vtc.edu.hk', role: 'teacher' } },
+        auth: { uid: 'teacher_1', token: { email: 'teacher@vtc.edu.hk', role: 'teacher', email_verified: true } },
       });
 
       expect(res.success).toBe(true);
@@ -1047,7 +1047,7 @@ describe('projectMeetingFlows', () => {
       const res = await handleAnalyzeProjectMeeting({
         classId: 'c1',
         meetingId: 'm_multimodal',
-        auth: { uid: 'teacher_1', token: { email: 'teacher@vtc.edu.hk', role: 'teacher' } },
+        auth: { uid: 'teacher_1', token: { email: 'teacher@vtc.edu.hk', role: 'teacher', email_verified: true } },
       });
 
       expect(res.success).toBe(true);
@@ -1145,7 +1145,7 @@ describe('projectMeetingFlows', () => {
       });
 
       const callRes = await batchEmailProjectMeetingReports.run({
-        auth: { uid: 'supervisor_1', token: { email: 'supervisor@vtc.edu.hk' } },
+        auth: { uid: 'supervisor_1', token: { email: 'supervisor@vtc.edu.hk', role: 'teacher', email_verified: true } },
         data: { classId: 'c1', weekNumber: 8 },
       });
       expect(callRes.success).toBe(true);
@@ -1317,7 +1317,7 @@ describe('projectMeetingFlows', () => {
       });
 
       const authCallableRes = await emailProjectMeetingReport.run({
-        auth: { uid: 'teacher_owner', token: { email: 'owner@vtc.edu.hk' } },
+        auth: { uid: 'teacher_owner', token: { email: 'owner@vtc.edu.hk', role: 'teacher', email_verified: true } },
         data: { classId: 'c1', meetingId: 'm_auth_test' },
       });
       expect(authCallableRes.success).toBe(true);
@@ -1472,7 +1472,7 @@ describe('projectMeetingFlows', () => {
 
       const res = await handleGetStudentProjectRecords({
         classId: 'c1',
-        auth: { uid: 'stu_alice', token: { email: 'alice@stu.vtc.edu.hk', role: 'student' } },
+        auth: { uid: 'stu_alice', token: { email: 'alice@stu.vtc.edu.hk', role: 'student', email_verified: true } },
       });
 
       expect(res.myProjectGroup).toEqual({

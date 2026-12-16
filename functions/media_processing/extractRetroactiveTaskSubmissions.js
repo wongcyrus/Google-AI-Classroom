@@ -233,6 +233,8 @@ export async function sliceStudentClassVideo({
 function isClassTeacherOrAdmin(classData, auth) {
   if (!auth) return false;
   if (auth.token?.role === 'admin') return true;
+  if (auth.token?.email_verified !== true) return false;
+  if (auth.token?.role !== 'teacher') return false;
   if (!classData || typeof classData !== 'object') return false;
   const callerUid = auth.uid;
   const callerEmail = (auth.token?.email || '').trim().toLowerCase();

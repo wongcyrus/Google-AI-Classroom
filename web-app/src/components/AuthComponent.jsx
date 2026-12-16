@@ -8,9 +8,8 @@ import {
   signOut,
 } from 'firebase/auth';
 import { httpsCallable } from 'firebase/functions';
-import { doc, onSnapshot } from 'firebase/firestore';
 import QRCode from 'qrcode';
-import { auth, functions, db } from '../firebase-config';
+import { auth, functions } from '../firebase-config';
 import { isGoogleChrome, getBrowserName, isHandheldPhone } from '../utils/browserDetection';
 import { isValidInstitutionalEmail, isStudentEmail, deriveRoleFromEmail, getAllowedDomainsDescription } from '../utils/domainConfig';
 import {
@@ -34,6 +33,7 @@ const AuthComponent = ({ unverifiedUser }) => {
   const [activeTab, setActiveTab] = useState(() => (isHandheldPhone() ? 'password' : 'qr'));
   const [qrSessionId, setQrSessionId] = useState('');
   const [qrSessionSecret, setQrSessionSecret] = useState('');
+  const [qrPollSecret, setQrPollSecret] = useState('');
   const [qrExpiresAtMillis, setQrExpiresAtMillis] = useState(0);
   const [qrDataUrl, setQrDataUrl] = useState('');
   const [qrRotationSecsLeft, setQrRotationSecsLeft] = useState(DEFAULT_DESKTOP_QR_ROTATION_INTERVAL_SEC);
@@ -228,13 +228,14 @@ const AuthComponent = ({ unverifiedUser }) => {
     try {
       const initFn = httpsCallable(functions, 'initiateDesktopLoginSession');
       const res = await initFn({ clientRpId: window.location.hostname });
-      const { sessionId, sessionSecret, expiresAtMillis } = res.data || {};
+      const { sessionId, sessionSecret, pollSecret, expiresAtMillis } = res.data || {};
       if (!sessionId) throw new Error('Could not create desktop login session.');
 
       setQrSessionId(sessionId);
       sessionIdRef.current = sessionId;
       setQrSessionSecret(sessionSecret || '');
       sessionSecretRef.current = sessionSecret || '';
+      setQrPollSecret(pollSecret || '');
       const serverRemainingMs = expiresAtMillis ? expiresAtMillis - Date.now() : 90000;
       const effectiveTtlMs = Math.max(15000, Number.isFinite(serverRemainingMs) ? serverRemainingMs : 90000);
       setQrExpiresAtMillis(Date.now() + effectiveTtlMs);
@@ -266,14 +267,21 @@ const AuthComponent = ({ unverifiedUser }) => {
   };
 
   useEffect(() => {
-    if (!qrSessionId || activeTab !== 'qr' || !db) return;
+    if (!qrSessionId || !qrPollSecret || activeTab !== 'qr' || !functions) return;
 
-    const unsub = onSnapshot(
-      doc(db, `loginSessions/${qrSessionId}`),
-      async (snap) => {
-        if (!snap.exists()) return;
-        const data = snap.data();
+    let cancelled = false;
+    let isPolling = false;
+    const claimFn = httpsCallable(functions, 'claimDesktopLoginToken');
+
+    const pollOnce = async () => {
+      if (cancelled || isPolling) return;
+      isPolling = true;
+      try {
+        const res = await claimFn({ sessionId: qrSessionId, pollSecret: qrPollSecret });
+        if (cancelled) return;
+        const data = res?.data || {};
         if (data.status === 'authorized' && data.customToken) {
+          cancelled = true;
           setQrStatus('authorized');
           setMessage('Mobile passkey verified! Signing in to lab PC...');
           try {
@@ -282,19 +290,29 @@ const AuthComponent = ({ unverifiedUser }) => {
             console.error('[AuthComponent] Custom token sign-in error:', signInErr);
             setError('Failed to authenticate with token. Please try again.');
           }
-        } else if (data.status === 'expired') {
+        } else if (data.status === 'expired' || data.status === 'consumed') {
+          cancelled = true;
           setQrStatus('expired');
         }
-      },
-      (err) => {
-        console.warn('[AuthComponent] QR session snapshot error:', err);
-        setQrError('Could not monitor QR session status. Click Retry to generate a new QR code.');
-        setQrStatus('error');
+      } catch (err) {
+        if (cancelled) return;
+        console.warn('[AuthComponent] QR session claim poll error:', err);
+        if (err?.code === 'functions/not-found' || err?.code === 'functions/permission-denied') {
+          cancelled = true;
+          setQrError('Could not monitor QR session status. Click Retry to generate a new QR code.');
+          setQrStatus('error');
+        }
+      } finally {
+        isPolling = false;
       }
-    );
+    };
 
-    return () => unsub();
-  }, [qrSessionId, activeTab]);
+    const pollTimer = setInterval(pollOnce, 2000);
+    return () => {
+      cancelled = true;
+      clearInterval(pollTimer);
+    };
+  }, [qrSessionId, qrPollSecret, activeTab]);
 
   // Dynamic 15-second QR Token Rotation & Countdown Loop (runs every 100ms)
   useEffect(() => {

@@ -38,7 +38,11 @@ service cloud.firestore {
         ('ownerUid' in classData && classData.ownerUid is string && classData.ownerUid == request.auth.uid) ||
         ('createdBy' in classData && classData.createdBy is string && classData.createdBy == request.auth.uid)
       );
-      return isAdmin() || (isEmailVerified() && (isTeacherByEmail || isTeacherByUid));
+      return isAdmin() || (
+        isEmailVerified() &&
+        request.auth.token.get('role', '') == 'teacher' &&
+        (isTeacherByEmail || isTeacherByUid)
+      );
     }
 
     function isTeacherInClass(classId) {
@@ -86,8 +90,8 @@ service cloud.firestore {
     }
 
     function isNotificationRecipient() {
-      let userEmail = isSignedIn() ? request.auth.token.get('email', '') : '';
-      return isSignedIn() && (
+      let userEmail = isEmailVerified() ? request.auth.token.get('email', '') : '';
+      return isEmailVerified() && (
         resource.data.userId == request.auth.uid ||
         (userEmail != '' && (
           resource.data.userId == userEmail ||
@@ -97,8 +101,8 @@ service cloud.firestore {
     }
 
     function isAudioOwner() {
-      let userEmail = isSignedIn() ? request.auth.token.get('email', '') : '';
-      return isSignedIn() && (
+      let userEmail = isEmailVerified() ? request.auth.token.get('email', '') : '';
+      return isEmailVerified() && (
         resource.data.studentUid == request.auth.uid ||
         (userEmail != '' && (
           resource.data.studentEmail == userEmail ||
@@ -108,18 +112,32 @@ service cloud.firestore {
     }
 
     match /studentProfiles/{userId} {
-      allow read: if isSignedIn() && request.auth.uid == userId;
+      allow read: if isEmailVerified() && request.auth.uid == userId;
       allow write: if false; // Managed exclusively by Cloud Functions / Admin SDK
     }
 
     match /studentDirectory/{studentEmail} {
       allow get: if isTeacher();
       allow list: if isAdmin() || (isTeacher() && request.query.limit != null && request.query.limit <= 30);
-      allow write: if isTeacher();
+      allow create, update: if isAdmin() || (
+        isTeacher() &&
+        isTeacherInClass(request.resource.data.get('lastUpdatedByClass', '')) &&
+        request.resource.data.keys().hasOnly([
+          'email',
+          'studentEmail',
+          'studentName',
+          'nickname',
+          'programme',
+          'studentClass',
+          'lastUpdatedByClass',
+          'updatedAt'
+        ])
+      );
+      allow delete: if isAdmin();
     }
 
     match /teacherProfiles/{userId} {
-      allow read: if isSignedIn() && request.auth.uid == userId;
+      allow read: if isEmailVerified() && request.auth.uid == userId;
       allow write: if false; // Managed by a backend function
     }
 
@@ -133,7 +151,7 @@ service cloud.firestore {
 
       match /messages/{messageId} {
         allow create: if isTeacher();
-        allow read: if isSignedIn() && request.auth.uid == studentUid;
+        allow read: if isEmailVerified() && request.auth.uid == studentUid;
       }
     }
 
@@ -186,12 +204,12 @@ service cloud.firestore {
         allow create: if isTeacherInClass(classId) || (
           isStudentInClass(classId) &&
           request.auth.uid == studentId &&
-          request.resource.data.keys().hasOnly(['activeBingo', 'examReadiness'])
+          request.resource.data.keys().hasOnly(['examReadiness'])
         );
         allow update: if isTeacherInClass(classId) || (
           isStudentInClass(classId) &&
           request.auth.uid == studentId &&
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['activeBingo', 'examReadiness'])
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['examReadiness'])
         );
         allow delete: if isTeacherInClass(classId);
       }
@@ -211,19 +229,21 @@ service cloud.firestore {
       }
 
       match /screenBroadcastViewers/{studentUid} {
-        allow read: if isTeacherInClass(classId) || (isSignedIn() && request.auth.uid == studentUid);
+        allow read: if isTeacherInClass(classId) || (isEmailVerified() && request.auth.uid == studentUid);
         allow create, update: if (
-            isSignedIn() && request.auth.uid == studentUid &&
+            isEmailVerified() && request.auth.uid == studentUid &&
             (isTeacherInClass(classId) || isStudentInClass(classId))
           ) || (
             isPublicBroadcastActive(classId) &&
+            request.resource.data.keys().size() <= 15 &&
+            request.resource.data.get('isAnonymousSpectator', false) == true &&
             request.resource.data.get('pin', '') != '' && (
               request.resource.data.get('pin', '') == get(/databases/$(database)/documents/classes/$(classId)/screenBroadcast/session).data.get('publicPin', '') ||
               request.resource.data.get('pin', '') == get(/databases/$(database)/documents/classes/$(classId)/screenBroadcast/session).data.get('savedPublicPin', '')
             )
           );
-        allow delete: if (isSignedIn() && (request.auth.uid == studentUid || isTeacherInClass(classId))) ||
-                         (resource != null && resource.data.get('isAnonymousSpectator', false) == true);
+        allow delete: if (isEmailVerified() && (request.auth.uid == studentUid || isTeacherInClass(classId))) ||
+                         (isPublicBroadcastActive(classId) && resource != null && resource.data.get('isAnonymousSpectator', false) == true);
       }
 
       match /liveSubtitles/{docId} {
@@ -267,20 +287,19 @@ service cloud.firestore {
 
       match /audio/{audioId} {
         allow read: if isTeacherInClass(classId) || (isStudentInClass(classId) && resource.data.studentUid == request.auth.uid);
-        allow create: if isSignedIn() && request.auth.uid == request.resource.data.studentUid && isStudentInClass(classId);
+        allow create: if isEmailVerified() && request.auth.uid == request.resource.data.studentUid && isStudentInClass(classId);
         allow update, delete: if isTeacherInClass(classId);
       }
 
       match /irregularities/{irregularityId} {
-        allow read: if isTeacherInClass(classId) || (isSignedIn() && request.auth.uid == resource.data.studentUid);
-        allow create: if isTeacherInClass(classId) || (isSignedIn() && request.auth.uid == request.resource.data.studentUid && isStudentInClass(classId));
-        allow update: if isTeacherInClass(classId) || (
-          isSignedIn() &&
-          request.auth.uid == resource.data.studentUid &&
-          isStudentInClass(classId) &&
-          request.resource.data.studentUid == resource.data.studentUid
+        allow read: if isTeacherInClass(classId) || (isEmailVerified() && request.auth.uid == resource.data.studentUid);
+        allow create: if isTeacherInClass(classId) || (
+          isEmailVerified() &&
+          request.resource.data.keys().size() <= 35 &&
+          request.auth.uid == request.resource.data.studentUid &&
+          isStudentInClass(classId)
         );
-        allow delete: if isTeacherInClass(classId);
+        allow update, delete: if isTeacherInClass(classId);
       }
 
       match /bingoRecords/{bingoId} {
@@ -289,8 +308,12 @@ service cloud.firestore {
       }
 
       match /passkeyBypassRequests/{requestId} {
-        allow read: if isTeacherInClass(classId) || (isSignedIn() && (request.auth.uid == resource.data.studentUid || resource.data.studentEmail == request.auth.token.get('email', '')));
+        allow read: if isTeacherInClass(classId) || (isEmailVerified() && (request.auth.uid == resource.data.studentUid || resource.data.studentEmail == request.auth.token.get('email', '')));
         allow write: if isTeacherInClass(classId);
+      }
+
+      match /pinAttempts/{studentUid} {
+        allow read, write: if false; // Managed exclusively by Cloud Functions / Admin SDK
       }
 
       match /attendanceAdjustments/{adjustmentId} {
@@ -312,13 +335,83 @@ service cloud.firestore {
         allow create, update, delete: if isTeacherInClass(classId);
 
         match /submissions/{studentUid} {
-          allow read: if isTeacherInClass(classId) || (isSignedIn() && request.auth.uid == studentUid);
-          allow create, update: if isTeacherInClass(classId) || (isSignedIn() && request.auth.uid == studentUid && isStudentInClass(classId));
+          allow read: if isTeacherInClass(classId) || (isEmailVerified() && request.auth.uid == studentUid);
+          allow create: if isTeacherInClass(classId) || (
+            isEmailVerified() &&
+            request.auth.uid == studentUid &&
+            isStudentInClass(classId) &&
+            request.resource.data.keys().hasOnly([
+              'studentUid',
+              'email',
+              'studentEmail',
+              'displayName',
+              'status',
+              'attemptsCount',
+              'activeAttempt',
+              'latestAttempt',
+              'lastSubmittedAt',
+              'durationSeconds',
+              'updatedAt'
+            ]) &&
+            request.resource.data.get('studentUid', request.auth.uid) == request.auth.uid &&
+            request.resource.data.get('status', 'in_progress') in ['in_progress', 'awaiting_class_video', 'compiling']
+          );
+          allow update: if isTeacherInClass(classId) || (
+            isEmailVerified() &&
+            request.auth.uid == studentUid &&
+            isStudentInClass(classId) &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'studentUid',
+              'email',
+              'studentEmail',
+              'displayName',
+              'status',
+              'attemptsCount',
+              'activeAttempt',
+              'latestAttempt',
+              'lastSubmittedAt',
+              'durationSeconds',
+              'updatedAt'
+            ]) &&
+            request.resource.data.get('studentUid', resource.data.get('studentUid', request.auth.uid)) == request.auth.uid &&
+            request.resource.data.get('status', 'in_progress') in ['in_progress', 'awaiting_class_video', 'compiling']
+          );
           allow delete: if isTeacherInClass(classId);
 
           match /attempts/{attemptId} {
-            allow read: if isTeacherInClass(classId) || (isSignedIn() && request.auth.uid == studentUid);
-            allow create, update: if isTeacherInClass(classId) || (isSignedIn() && request.auth.uid == studentUid && isStudentInClass(classId));
+            allow read: if isTeacherInClass(classId) || (isEmailVerified() && request.auth.uid == studentUid);
+            allow create: if isTeacherInClass(classId) || (
+              isEmailVerified() &&
+              request.auth.uid == studentUid &&
+              isStudentInClass(classId) &&
+              request.resource.data.keys().hasOnly([
+                'attemptNumber',
+                'startedAt',
+                'finishedAt',
+                'durationSeconds',
+                'status',
+                'studentUid',
+                'updatedAt'
+              ]) &&
+              request.resource.data.get('studentUid', request.auth.uid) == request.auth.uid &&
+              request.resource.data.get('status', 'in_progress') in ['in_progress', 'awaiting_class_video', 'compiling']
+            );
+            allow update: if isTeacherInClass(classId) || (
+              isEmailVerified() &&
+              request.auth.uid == studentUid &&
+              isStudentInClass(classId) &&
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                'attemptNumber',
+                'startedAt',
+                'finishedAt',
+                'durationSeconds',
+                'status',
+                'studentUid',
+                'updatedAt'
+              ]) &&
+              request.resource.data.get('studentUid', resource.data.get('studentUid', request.auth.uid)) == request.auth.uid &&
+              request.resource.data.get('status', 'in_progress') in ['in_progress', 'awaiting_class_video', 'compiling']
+            );
             allow delete: if isTeacherInClass(classId);
           }
         }
@@ -454,14 +547,7 @@ service cloud.firestore {
         request.auth.uid == request.resource.data.studentUid &&
         isStudentInClass(request.resource.data.classId)
       );
-      allow update: if isTeacherInClass(resource.data.get('classId', '')) || (
-        isEmailVerified() &&
-        request.auth.uid == resource.data.studentUid &&
-        isStudentInClass(resource.data.get('classId', '')) &&
-        request.resource.data.studentUid == resource.data.studentUid &&
-        request.resource.data.classId == resource.data.classId
-      );
-      allow delete: if isTeacherInClass(resource.data.get('classId', ''));
+      allow update, delete: if isTeacherInClass(resource.data.get('classId', ''));
     }
 
     match /progress/{progressId} {
@@ -601,9 +687,7 @@ service cloud.firestore {
     }
 
     match /loginSessions/{sessionId} {
-      allow get: if true; // Unauthenticated desktop PC listens to its known session ID during QR login
-      allow list: if false; // Prevent session/customToken enumeration
-      allow write: if false; // Only backend functions / admin SDK can write
+      allow read, write: if false; // Managed exclusively by Cloud Functions (desktop polls claimDesktopLoginToken with pollSecret)
     }
 
     match /passkeyPairingTokens/{tokenId} {

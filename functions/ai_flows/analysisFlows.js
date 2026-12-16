@@ -4,7 +4,8 @@ import { HttpsError } from 'firebase-functions/v2/https';
 import { ai, vertexAI } from './ai.js';
 import { z } from 'genkit';
 import { AI_TEMPERATURE, AI_TOP_P, AI_MODEL, AI_TRANSCRIBE_MODEL, DEFAULT_SAFETY_SETTINGS } from './config.js';
-import { sendMessageToStudent, recordIrregularity, recordVideoIrregularity, recordStudentProgress, sendMessageToTeacher, recordScreenshotAnalysis, recordActualWorkingTime, recordTaskDuration, recordLessonFeedback, recordLessonSummary, recordAudioIrregularity, recordAudioAudit } from './aiTools.js';
+import { sendMessageToStudent, recordIrregularity, recordVideoIrregularity, recordStudentProgress, sendMessageToTeacher, recordScreenshotAnalysis, recordActualWorkingTime, recordTaskDuration, recordLessonFeedback, recordLessonSummary, recordAudioIrregularity, recordAudioAudit, runWithToolScope } from './aiTools.js';
+import { assertScopedStoragePath } from './storagePathUtils.js';
 import { checkQuota } from './quotaManagement.js';
 import { estimateCost, calculateCost, extractUsageTokens } from './cost.js';
 import { logJob } from './jobLogger.js';
@@ -179,6 +180,13 @@ export const analyzeImageFlow = ai.defineFlow(
     const activeModel = model || AI_MODEL;
     const analysisResults = {};
     for (const [studentUid, { url, email }] of Object.entries(screenshots)) {
+      if (callerAuth && !isAdminCaller(callerAuth)) {
+        assertScopedStoragePath(url, [
+          `screenshots/${classId}/`,
+          `irregularities/${classId}/`,
+          'temp_ai/',
+        ]);
+      }
       const resolvedUserPrompt = interpolatePromptPlaceholders(prompt, {
         classId,
         studentEmail: email,
@@ -408,6 +416,15 @@ export const analyzeAllImagesFlow = ai.defineFlow(
       await assertTeacherInClass(callerAuth, classId, db);
     }
     const activeModel = model || AI_MODEL;
+    if (callerAuth && !isAdminCaller(callerAuth)) {
+      for (const { url } of Object.values(screenshots)) {
+        assertScopedStoragePath(url, [
+          `screenshots/${classId}/`,
+          `irregularities/${classId}/`,
+          'temp_ai/',
+        ]);
+      }
+    }
     const imageParts = Object.entries(screenshots).flatMap(([studentUid, { url, email }]) => (
       [
         { text: `The following image is the screen shot from ${email} (student UID: ${studentUid}, image URL: ${url}):` },
@@ -511,11 +528,20 @@ export const analyzeFaceFallbackFlow = ai.defineFlow(
       return { faceStatus: 'error', error: `Class ${classId} does not exist.` };
     }
     const classData = classDoc.data() || {};
+    let isTeacherOrAdmin = !callerAuth || isAdminCaller(callerAuth);
     if (callerAuth && !isAdminCaller(callerAuth)) {
       const authorizedTeacher = isTeacherInClassData(classData, callerAuth);
       const authorizedSelfStudent = isStudentInClassData(classData, callerAuth) && studentUid === callerAuth.uid;
       if (!authorizedTeacher && !authorizedSelfStudent) {
         throw new HttpsError('permission-denied', 'Caller is not authorized for face fallback in this class.');
+      }
+      isTeacherOrAdmin = authorizedTeacher;
+      const allowedImagePrefixes = authorizedTeacher
+        ? [`screenshots/${classId}/`, `irregularities/${classId}/`, 'temp_ai/']
+        : [`temp_ai/fallback_${callerAuth.uid}_`, `screenshots/${classId}/${callerAuth.uid}/`, `irregularities/${classId}/${callerAuth.uid}/`];
+      assertScopedStoragePath(webcamUrl, allowedImagePrefixes);
+      if (screenUrl) {
+        assertScopedStoragePath(screenUrl, allowedImagePrefixes);
       }
     }
     if (!classData.enableCloudFallback) {
@@ -525,7 +551,7 @@ export const analyzeFaceFallbackFlow = ai.defineFlow(
       };
     }
 
-    const activeModel = model || classData.aiModel || AI_MODEL;
+    const activeModel = (isTeacherOrAdmin && model) ? model : (classData.aiModel || AI_MODEL);
     const media = [{ media: { url: webcamUrl } }];
     let promptText = classData.liveImagePrompt?.promptText;
     if (promptText) {
@@ -663,23 +689,36 @@ export const analyzeAudioFlow = ai.defineFlow(
   },
   async ({ audioUrl = '', transcript = '', classId, studentUid, studentEmail = '', prompt = '', model, diarization = true }, sideChannel) => {
     const callerAuth = sideChannel?.context?.auth ?? sideChannel?.auth ?? null;
+    let classData = null;
+    let isTeacherOrAdmin = !callerAuth || isAdminCaller(callerAuth);
     if (callerAuth && !isAdminCaller(callerAuth)) {
       const classSnap = await db.collection('classes').doc(classId).get();
-      const classData = classSnap?.exists ? (classSnap.data() || {}) : null;
+      classData = classSnap?.exists ? (classSnap.data() || {}) : null;
       const authorizedTeacher = classData && isTeacherInClassData(classData, callerAuth);
       const authorizedSelfStudent = classData && isStudentInClassData(classData, callerAuth) && studentUid === callerAuth.uid;
       if (!authorizedTeacher && !authorizedSelfStudent) {
         throw new HttpsError('permission-denied', 'Caller is not authorized to analyze audio for this student in this class.');
       }
+      isTeacherOrAdmin = Boolean(authorizedTeacher);
+      if (audioUrl && audioUrl.trim()) {
+        const allowedAudioPrefixes = authorizedTeacher
+          ? [`audio/${classId}/`, `recordings/${classId}/`, `irregularities/${classId}/`, `projectMeetings/${classId}/`]
+          : [`audio/${classId}/${callerAuth.uid}/`, `irregularities/${classId}/${callerAuth.uid}/`];
+        assertScopedStoragePath(audioUrl, allowedAudioPrefixes);
+      }
     }
-    const transcribeModel = model || AI_TRANSCRIBE_MODEL || 'gemini-3.5-transcribe';
+    // Students cannot override model or system prompt; pin to class/server defaults
+    const effectivePrompt = isTeacherOrAdmin
+      ? prompt
+      : (classData?.liveAudioPrompt?.promptText || classData?.sessionAudioPrompt?.promptText || '');
+    const transcribeModel = (isTeacherOrAdmin && model) ? model : (AI_TRANSCRIBE_MODEL || 'gemini-3.5-transcribe');
     const reasoningModel = AI_MODEL || 'gemini-3.5-flash-lite';
     const suppliedTranscript = transcript.trim();
 
     const transcribePrompt = `Transcribe this student audio recording verbatim in its original spoken language (Cantonese, Mandarin, or English) with speaker diarization timestamps (e.g., [00:05] Speaker 1: ...). If there is background silence or no intelligible speech, output [NO_SPEECH_DETECTED].`;
 
     const estimatedCost = suppliedTranscript
-      ? estimateCost(`${prompt}\n${suppliedTranscript}`, [], reasoningModel) + 0.0001
+      ? estimateCost(`${effectivePrompt}\n${suppliedTranscript}`, [], reasoningModel) + 0.0001
       : estimateCost(transcribePrompt, [{ media: { url: audioUrl } }], transcribeModel) + 0.0001;
     const hasQuota = await checkQuota(classId, estimatedCost);
 
@@ -743,7 +782,7 @@ export const analyzeAudioFlow = ai.defineFlow(
       // -------------------------------------------------------------
       const hasSpeech = rawTranscript && !rawTranscript.includes('[NO_SPEECH_DETECTED]');
       if (hasSpeech) {
-        const customPromptText = typeof prompt === 'string' ? prompt.trim() : (prompt?.promptText || '');
+        const customPromptText = typeof effectivePrompt === 'string' ? effectivePrompt.trim() : (effectivePrompt?.promptText || '');
         let reasoningPrompt = '';
         if (customPromptText) {
           if (customPromptText.includes('{{transcript}}')) {
@@ -779,13 +818,19 @@ Instructions:
 3. Call the 'recordAudioAudit' tool with the complete transcript, speakerCount, summary, and verdict ('clean_exam', 'suspicious_collaboration', 'whisper_detected', 'background_noise', 'inconclusive').`;
         }
 
-        const { response: reasoningResponse, modelUsed: usedReasoningModel } = await generateWithResilience({
-          temperature: AI_TEMPERATURE,
-          topP: AI_TOP_P,
-          prompt: reasoningPrompt,
-          tools: getToolsForAudioAnalysis(),
-          maxToolRoundtrips: 5,
-        }, reasoningModel);
+        const scopedStudentUid = isTeacherOrAdmin ? studentUid : (callerAuth?.uid || studentUid);
+        const scopedStudentEmail = isTeacherOrAdmin ? studentEmail : (callerAuth?.token?.email || studentEmail);
+        const { response: reasoningResponse, modelUsed: usedReasoningModel } = await runWithToolScope(
+          { classId, studentUid: scopedStudentUid, studentEmail: scopedStudentEmail },
+          () =>
+            generateWithResilience({
+              temperature: AI_TEMPERATURE,
+              topP: AI_TOP_P,
+              prompt: reasoningPrompt,
+              tools: getToolsForAudioAnalysis(),
+              maxToolRoundtrips: 5,
+            }, reasoningModel)
+        );
 
         actualReasoningModel = usedReasoningModel;
         auditSummary = reasoningResponse.text || '';

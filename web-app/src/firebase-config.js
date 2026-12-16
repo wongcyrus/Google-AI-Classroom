@@ -13,10 +13,10 @@ const isLocalhost = typeof window !== 'undefined' && (
 );
 
 // In accordance with Firebase App Check security guidelines:
-// Debug provider is strictly restricted to local development (localhost).
-// Debug tokens must never ship to production or be accepted via URLs.
-if (typeof window !== 'undefined' && isLocalhost) {
-  self.FIREBASE_APPCHECK_DEBUG_TOKEN = import.meta.env.VITE_APPCHECK_DEBUG_TOKEN || '484285c2-28e3-4af5-b3cc-0a6083df1275';
+// Debug provider is strictly restricted to local development (localhost) when explicitly configured via env.
+// Debug tokens must never be hardcoded or shipped to production.
+if (typeof window !== 'undefined' && isLocalhost && import.meta.env.DEV && import.meta.env.VITE_APPCHECK_DEBUG_TOKEN) {
+  self.FIREBASE_APPCHECK_DEBUG_TOKEN = import.meta.env.VITE_APPCHECK_DEBUG_TOKEN;
 }
 
 const firebaseConfig = {
@@ -44,9 +44,9 @@ const enableAppCheck = import.meta.env.VITE_ENABLE_APP_CHECK !== 'false' && !isP
 const isPlaceholderKey = !recaptchaKey || recaptchaKey === '6LeIxAcTAAAAAJcZVRqyHh71UMIEGNQ_MXjiZKhI';
 
 let appCheck = null;
-if (typeof window !== 'undefined' && enableAppCheck && (!isPlaceholderKey || self.FIREBASE_APPCHECK_DEBUG_TOKEN)) {
+if (typeof window !== 'undefined' && enableAppCheck && !isPlaceholderKey) {
   try {
-    const rawKey = recaptchaKey && !isPlaceholderKey ? recaptchaKey : '6Ld3VLwtAAAAAH0F9aGgsrN8Ln4Igwb-LsXZ2KSQ';
+    const rawKey = recaptchaKey;
     const siteKey = rawKey.includes('/keys/') ? rawKey.split('/keys/')[1] : rawKey;
     appCheck = initializeAppCheck(app, {
       provider: new ReCaptchaEnterpriseProvider(siteKey),

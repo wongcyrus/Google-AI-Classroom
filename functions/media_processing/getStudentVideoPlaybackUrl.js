@@ -86,6 +86,10 @@ export async function executeGetStudentVideoPlaybackUrl(request, { db = getFires
   if (!request?.auth) {
     throw new HttpsError('unauthenticated', 'User must be authenticated.');
   }
+  const isAdmin = request.auth.token?.role === 'admin';
+  if (!isAdmin && request.auth.token?.email_verified !== true) {
+    throw new HttpsError('permission-denied', 'Email verification is required.');
+  }
 
   const { jobId } = request.data || {};
   if (!jobId) {
@@ -99,8 +103,8 @@ export async function executeGetStudentVideoPlaybackUrl(request, { db = getFires
 
   const jobData = jobDoc.data();
   const isOwner = jobData.studentUid === request.auth.uid;
-  const isAdmin = request.auth.token?.role === 'admin';
   let isTeacher = isAdmin;
+  const hasTeacherRole = isAdmin || request.auth.token?.role === 'teacher';
 
   let classData = null;
   if (jobData.classId) {
@@ -108,7 +112,7 @@ export async function executeGetStudentVideoPlaybackUrl(request, { db = getFires
       const classDoc = await db.collection('classes').doc(jobData.classId).get();
       if (classDoc.exists) {
         classData = classDoc.data() || {};
-        if (!isTeacher) {
+        if (!isTeacher && hasTeacherRole) {
           const callerUid = request.auth.uid;
           const callerEmail = (request.auth.token?.email || '').trim().toLowerCase();
           const matchesUid = Boolean(

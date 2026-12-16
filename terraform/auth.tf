@@ -1,4 +1,4 @@
-# Enable Identity Platform and Email / Password Sign-In
+# Configure Identity Platform Auth (Email/Password sign-in controlled via variable, defaulting to disabled)
 resource "google_identity_platform_config" "auth" {
   provider = google-beta
   project  = var.project_id
@@ -7,17 +7,25 @@ resource "google_identity_platform_config" "auth" {
     allow_duplicate_emails = false
 
     email {
-      enabled           = true
+      enabled           = var.enable_email_password_signin
       password_required = true
     }
   }
 
-  authorized_domains = concat([
-    "localhost",
-    "127.0.0.1",
-    "${var.project_id}.firebaseapp.com",
-    "${var.project_id}.web.app"
-  ], var.custom_domains)
+  authorized_domains = distinct(concat(
+    [
+      "${var.project_id}.firebaseapp.com",
+      "${var.project_id}.web.app"
+    ],
+    var.custom_domains,
+    local.is_dev_project ? ["localhost", "127.0.0.1"] : []
+  ))
+
+  monitoring {
+    request_logging {
+      enabled = true
+    }
+  }
 
   depends_on = [
     google_project_service.apis,

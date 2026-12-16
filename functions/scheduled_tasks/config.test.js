@@ -22,7 +22,7 @@ describe('config.js helper unit tests', () => {
     const { isPasskeySharingWhitelisted } = await import('./config.js');
     expect(isPasskeySharingWhitelisted(null)).toBe(false);
     expect(isPasskeySharingWhitelisted(123)).toBe(false);
-    expect(isPasskeySharingWhitelisted('cywong@vtc.edu.hk')).toBe(true);
+    expect(isPasskeySharingWhitelisted('cywong@vtc.edu.hk')).toBe(false);
     expect(isPasskeySharingWhitelisted('someoneelse@vtc.edu.hk')).toBe(false);
   });
 });

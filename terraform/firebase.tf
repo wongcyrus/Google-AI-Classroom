@@ -29,7 +29,21 @@ resource "google_firebase_app_check_service_config" "ailogic" {
   ]
 }
 
-# Create reCAPTCHA Enterprise Key for Firebase App Check
+# Optional App Check enforcement for additional Firebase services (e.g. firestore.googleapis.com, firebasestorage.googleapis.com)
+resource "google_firebase_app_check_service_config" "additional_services" {
+  for_each         = var.enforce_app_check_services
+  provider         = google-beta
+  project          = var.project_id
+  service_id       = each.value
+  enforcement_mode = "ENFORCED"
+
+  depends_on = [
+    google_firebase_project.default,
+    google_project_service.apis
+  ]
+}
+
+# Create reCAPTCHA Enterprise Key for Firebase App Check (strictly scoped to authorized domains)
 resource "google_recaptcha_enterprise_key" "web_app_check" {
   provider     = google-beta
   project      = var.project_id
@@ -37,7 +51,15 @@ resource "google_recaptcha_enterprise_key" "web_app_check" {
 
   web_settings {
     integration_type  = "SCORE"
-    allow_all_domains = true
+    allow_all_domains = false
+    allowed_domains = distinct(concat(
+      [
+        "${var.project_id}.web.app",
+        "${var.project_id}.firebaseapp.com"
+      ],
+      var.custom_domains,
+      local.is_dev_project ? ["localhost", "127.0.0.1"] : []
+    ))
   }
 
   depends_on = [
@@ -123,9 +145,9 @@ export const CORS_ORIGINS = true;
 
 // Genkit AI Model parameters
 export const AI_MODEL = 'gemini-3.5-flash-lite';
-export const AI_TRANSCRIBE_MODEL = 'gemini-3.5-transcribe-preview';
+export const AI_TRANSCRIBE_MODEL = 'gemini-3.5-transcribe';
 export const DEFAULT_LECTURE_AI_MODEL = 'gemini-3.8-flash';
-export const SUPPORTED_LECTURE_AI_MODELS = ['gemini-4-argon', 'gemini-3.8-flash', 'gemini-3.5-flash-lite'];
+export const SUPPORTED_LECTURE_AI_MODELS = ['gemini-4-carbon', 'gemini-4-neon', 'gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.5-flash-lite'];
 export const VERTEX_AI_LOCATION = 'global';
 export const AI_TEMPERATURE = 0;
 export const AI_TOP_P = 0.1;
@@ -156,6 +178,17 @@ export const TEACHER_USERNAME_REGEX = process.env.TEACHER_USERNAME_REGEX ? new R
 // Default fallback to student for ambiguous / same-domain signups
 export const DEFAULT_TO_STUDENT = process.env.DEFAULT_TO_STUDENT !== 'false';
 
+// Whitelist of accounts permitted to share physical smartphone passkeys across roles (configure via env var if needed)
+export const PASSKEY_DEVICE_SHARING_WHITELIST = (process.env.PASSKEY_DEVICE_SHARING_WHITELIST || '')
+  .split(',')
+  .map(d => d.trim().toLowerCase())
+  .filter(Boolean);
+
+export function isPasskeySharingWhitelisted(email) {
+  if (!email || typeof email !== 'string') return false;
+  return PASSKEY_DEVICE_SHARING_WHITELIST.includes(email.trim().toLowerCase());
+}
+
 /**
  * Derives user role ('teacher' | 'student' | null) from an email address based on configured domains and username patterns.
  * @param {string} email
@@ -179,17 +212,18 @@ export function deriveUserRole(email) {
     return null;
   }
 
-  // 1. Username Regex check takes precedence if configured
-  if (STUDENT_USERNAME_REGEX && STUDENT_USERNAME_REGEX.test(username)) {
+  const exactStudentDomain = STUDENT_EMAIL_DOMAINS.some(d => d === '*' || domain === d);
+  const exactTeacherDomain = TEACHER_EMAIL_DOMAINS.some(d => d === '*' || domain === d);
+
+  // 1. Username Regex check takes precedence ONLY within matching domain boundaries
+  if (isStudentDomain && STUDENT_USERNAME_REGEX && STUDENT_USERNAME_REGEX.test(username)) {
     return 'student';
   }
-  if (TEACHER_USERNAME_REGEX && TEACHER_USERNAME_REGEX.test(username)) {
+  if (isTeacherDomain && (!isStudentDomain || exactTeacherDomain) && TEACHER_USERNAME_REGEX && TEACHER_USERNAME_REGEX.test(username)) {
     return 'teacher';
   }
 
   // 2. Check for same-domain or wildcard overlap
-  const exactStudentDomain = STUDENT_EMAIL_DOMAINS.some(d => d === '*' || domain === d);
-  const exactTeacherDomain = TEACHER_EMAIL_DOMAINS.some(d => d === '*' || domain === d);
   const isSameDomain = exactStudentDomain && exactTeacherDomain;
 
   if (isSameDomain) {
@@ -214,19 +248,26 @@ export function getAllowedEmailDomainsDescription() {
 EOT
 }
 
-# Automatically generate cors.json for Storage
+# Automatically generate cors.json for Storage (restricted to authorized origins)
 resource "local_file" "storage_cors" {
   filename = "${path.module}/../cors.json"
-  content  = <<-EOT
-[
-  {
-    "origin": ["*"],
-    "method": ["GET", "POST", "PUT", "DELETE", "HEAD"],
-    "maxAgeSeconds": 3600,
-    "responseHeader": [
-      "*"
-    ]
-  }
-]
-EOT
+  content = jsonencode([
+    {
+      origin = distinct(concat(
+        [
+          "https://${var.project_id}.web.app",
+          "https://${var.project_id}.firebaseapp.com"
+        ],
+        [for d in var.custom_domains : "https://${d}"],
+        local.is_dev_project ? [
+          "http://localhost:5173",
+          "http://localhost:3000",
+          "http://127.0.0.1:5173"
+        ] : []
+      ))
+      method         = ["GET", "POST", "PUT", "DELETE", "HEAD"]
+      maxAgeSeconds  = 3600
+      responseHeader = ["Content-Type", "Authorization", "x-goog-resumable", "x-goog-meta-*"]
+    }
+  ])
 }

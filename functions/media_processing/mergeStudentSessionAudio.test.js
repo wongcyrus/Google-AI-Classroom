@@ -102,7 +102,7 @@ describe('mergeStudentSessionAudio Cloud Function', () => {
         {
           classId: 'CLASS_1',
           studentUid: 's1',
-          auth: { uid: 'student-99', token: { email: 'student99@school.edu', role: 'student' } },
+          auth: { uid: 'student-99', token: { email: 'student99@school.edu', role: 'student', email_verified: true } },
         },
         { db: mockDb, storage: mockStorage }
       )
@@ -119,7 +119,7 @@ describe('mergeStudentSessionAudio Cloud Function', () => {
         studentUid: 's1',
         startTime: '2026-08-01T09:00:00Z',
         endTime: '2026-08-01T11:00:00Z',
-        auth: { uid: 'teacher-1', token: { email: 'teacher@school.edu', role: 'teacher' } },
+        auth: { uid: 'teacher-1', token: { email: 'teacher@school.edu', role: 'teacher', email_verified: true } },
       },
       { db: mockDb, storage: mockStorage }
     );
@@ -144,7 +144,7 @@ describe('mergeStudentSessionAudio Cloud Function', () => {
         studentUid: 's1',
         startTime: '2026-08-01T09:00:00Z',
         endTime: '2026-08-01T11:00:00Z',
-        auth: { uid: 'teacher-1', token: { email: 'teacher@school.edu', role: 'teacher' } },
+        auth: { uid: 'teacher-1', token: { email: 'teacher@school.edu', role: 'teacher', email_verified: true } },
       },
       {
         db: mockDb,
@@ -174,7 +174,7 @@ describe('mergeStudentSessionAudio Cloud Function', () => {
       {
         classId: 'CLASS_1',
         studentUid: 's1',
-        auth: { uid: 'teacher-1', token: { email: 'teacher@school.edu', role: 'teacher' } },
+        auth: { uid: 'teacher-1', token: { email: 'teacher@school.edu', role: 'teacher', email_verified: true } },
       },
       {
         db: mockDb,
@@ -209,7 +209,7 @@ describe('mergeStudentSessionAudio Cloud Function', () => {
           studentUid: 's1',
           startTime: '2026-08-01T09:00:00Z',
           endTime: '2026-08-01T11:00:00Z',
-          auth: { uid: 'teacher-1', token: { email: 'teacher@school.edu', role: 'teacher' } },
+          auth: { uid: 'teacher-1', token: { email: 'teacher@school.edu', role: 'teacher', email_verified: true } },
         },
         { db: mockDb, storage: mockStorage }
       )
@@ -225,7 +225,7 @@ describe('mergeStudentSessionAudio Cloud Function', () => {
         {
           classId: 'MISSING_CLASS',
           studentUid: 's1',
-          auth: { uid: 'teacher-1', token: { email: 'teacher@school.edu', role: 'teacher' } },
+          auth: { uid: 'teacher-1', token: { email: 'teacher@school.edu', role: 'teacher', email_verified: true } },
         },
         { db: mockDb, storage: mockStorage }
       )
@@ -249,7 +249,7 @@ describe('mergeStudentSessionAudio Cloud Function', () => {
       {
         classId: 'CLASS_1',
         studentUid: 's1',
-        auth: { uid: 'teacher-1', token: { email: 'teacher@school.edu', role: 'teacher' } },
+        auth: { uid: 'teacher-1', token: { email: 'teacher@school.edu', role: 'teacher', email_verified: true } },
       },
       { db: mockDb, storage: mockStorage }
     );

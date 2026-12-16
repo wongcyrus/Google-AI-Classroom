@@ -399,7 +399,7 @@ describe('evaluateTaskSubmission', () => {
 
     const runFn = evaluateTaskSubmission.run || evaluateTaskSubmission;
     const res = await runFn({
-      auth: { uid: 'teacher_1' },
+      auth: { uid: 'teacher_1', token: { role: 'teacher', email_verified: true } },
       data: { classId: 'c1', taskId: 't1', studentUid: 's1', attemptNumber: 1, sync: true },
     });
 
@@ -456,7 +456,7 @@ describe('evaluateTaskSubmission', () => {
       taskId: 't1',
       studentUid: 's1',
       attemptNumber: 1,
-      compiledVideoPath: 'test.mp4',
+      compiledVideoPath: 'classes/c1/tasks/t1/submissions/s1/test.mp4',
     });
 
     expect(res.enqueued).toBe(false);
@@ -497,7 +497,7 @@ describe('evaluateTaskSubmission', () => {
     await expect(callableFn({ auth: null, data: {} })).rejects.toThrow(/authenticated/);
 
     const res = await callableFn({
-      auth: { uid: 'teacher1' },
+      auth: { uid: 'teacher1', token: { role: 'teacher', email_verified: true } },
       data: {
         classId: 'c1',
         taskId: 't1',
@@ -519,7 +519,7 @@ describe('evaluateTaskSubmission', () => {
 
     await expect(
       callableFn({
-        auth: { uid: 'intruder_teacher', token: { role: 'teacher' } },
+        auth: { uid: 'intruder_teacher', token: { role: 'teacher', email_verified: true } },
         data: { classId: 'c1', taskId: 't1', studentUid: 's1' },
       })
     ).rejects.toThrow(/Only teachers assigned to this class/);

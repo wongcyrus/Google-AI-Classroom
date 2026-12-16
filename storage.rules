@@ -31,10 +31,19 @@ service firebase.storage {
       );
     }
 
+    function hasNoProtectedMetadata() {
+      return request.resource == null ||
+        request.resource.metadata == null ||
+        (!('isRemuxOverwrite' in request.resource.metadata) &&
+         !('skipDeleteDecrement' in request.resource.metadata));
+    }
+
     function isTeacherInClassData(classData) {
       return isSignedIn() && (
         isAdmin() || (
-          isEmailVerified() && (
+          isEmailVerified() &&
+          'role' in request.auth.token &&
+          request.auth.token.role == 'teacher' && (
             (hasTokenEmail() && (
               ('teacherEmails' in classData && classData.teacherEmails is list &&
                 (request.auth.token.email in classData.teacherEmails ||
@@ -90,60 +99,64 @@ service firebase.storage {
 
     match /screenshots/{classId}/{userId}/{fileName} {
       // Allow enrolled students (or previewing class teacher) to upload their own screenshots within 2 MB.
-      allow write: if isSignedIn() &&
+      allow write: if isEmailVerified() &&
                       request.auth.uid == userId &&
                       (isStudentInClass(classId) || isTeacherInClass(classId)) &&
+                      hasNoProtectedMetadata() &&
                       request.resource.size < 2097152 &&
                       request.resource.contentType.matches('image/.*');
 
       // Only class teachers and the owning student (including retry URL checks) may read.
-      allow read: if isTeacherInClass(classId) || (isSignedIn() && request.auth.uid == userId);
+      allow read: if isTeacherInClass(classId) || (isEmailVerified() && request.auth.uid == userId);
 
       allow delete: if isTeacherInClass(classId);
     }
 
     match /audio/{classId}/{studentUid}/{fileName} {
       // Raw student audio segments
-      allow write: if isSignedIn() &&
+      allow write: if isEmailVerified() &&
                       request.auth.uid == studentUid &&
                       isStudentInClass(classId) &&
+                      hasNoProtectedMetadata() &&
                       request.resource.size < 10485760 && // 10 MB
                       request.resource.contentType.matches('audio/.*');
-      allow read: if isTeacherInClass(classId) || (isSignedIn() && request.auth.uid == studentUid);
+      allow read: if isTeacherInClass(classId) || (isEmailVerified() && request.auth.uid == studentUid);
       allow delete: if isTeacherInClass(classId);
     }
 
     match /audio/{classId}/{dateStr}/{studentUid}/{fileName} {
       // Backend-combined MP3 audio generated via mergeStudentSessionAudio
       allow write: if false;
-      allow read: if isTeacherInClass(classId) || (isSignedIn() && request.auth.uid == studentUid);
+      allow read: if isTeacherInClass(classId) || (isEmailVerified() && request.auth.uid == studentUid);
       allow delete: if isTeacherInClass(classId);
     }
 
     match /irregularities/{classId}/{userId}/{fileName} {
       // Allow enrolled students to upload incident evidence screenshots and audio snippets
-      allow write: if isSignedIn() &&
+      allow write: if isEmailVerified() &&
                       request.auth.uid == userId &&
                       isStudentInClass(classId) &&
+                      hasNoProtectedMetadata() &&
                       request.resource.size < 5242880 && // 5 MB
                       (request.resource.contentType.matches('image/.*') ||
                        request.resource.contentType.matches('audio/.*'));
 
       // Only class teachers and the owning student may read evidence
-      allow read: if isTeacherInClass(classId) || (isSignedIn() && request.auth.uid == userId);
+      allow read: if isTeacherInClass(classId) || (isEmailVerified() && request.auth.uid == userId);
       allow delete: if isTeacherInClass(classId);
     }
 
     match /temp_ai/{fileName} {
       // Ephemeral face-fallback webcam images scoped by caller UID prefix (fallback_<uid>_<ts>.jpg)
-      allow write: if isSignedIn() &&
+      allow write: if isEmailVerified() &&
                       fileName.matches('fallback_' + request.auth.uid + '_.*') &&
+                      hasNoProtectedMetadata() &&
                       request.resource.size < 2097152 &&
                       request.resource.contentType.matches('image/.*');
       allow read: if isTeacher() ||
-                     (isSignedIn() && fileName.matches('fallback_' + request.auth.uid + '_.*'));
+                     (isEmailVerified() && fileName.matches('fallback_' + request.auth.uid + '_.*'));
       allow delete: if isTeacher() ||
-                       (isSignedIn() && fileName.matches('fallback_' + request.auth.uid + '_.*'));
+                       (isEmailVerified() && fileName.matches('fallback_' + request.auth.uid + '_.*'));
     }
 
     match /mock/{allPaths=**} {
@@ -172,7 +185,8 @@ service firebase.storage {
         isStudentInClass(classId) &&
         (resource.metadata == null || !('isExam' in resource.metadata) || resource.metadata.isExam != 'true')
       );
-      allow write, delete: if isTeacherInClass(classId);
+      allow write: if isTeacherInClass(classId) && hasNoProtectedMetadata();
+      allow delete: if isTeacherInClass(classId);
     }
 
     match /subtitles/{classId}/{sessionId}/{fileName} {
@@ -180,28 +194,42 @@ service firebase.storage {
         isStudentInClass(classId) &&
         (resource.metadata == null || !('isExam' in resource.metadata) || resource.metadata.isExam != 'true')
       );
-      allow write, delete: if isTeacherInClass(classId);
+      allow write: if isTeacherInClass(classId) && hasNoProtectedMetadata();
+      allow delete: if isTeacherInClass(classId);
     }
 
     match /classes/{classId}/tasks/demos/{fileName} {
       allow read: if isTeacherInClass(classId) || isStudentInClass(classId);
-      allow write, delete: if isTeacherInClass(classId);
+      allow write: if isTeacherInClass(classId) && hasNoProtectedMetadata();
+      allow delete: if isTeacherInClass(classId);
     }
 
     match /classes/{classId}/tasks/{taskId}/submissions/{studentUid}/{fileName} {
-      allow read: if isTeacherInClass(classId) || (isSignedIn() && request.auth.uid == studentUid);
-      allow write: if isTeacherInClass(classId) || (
-        isSignedIn() &&
-        request.auth.uid == studentUid &&
-        isStudentInClass(classId) &&
-        request.resource.size < 524288000
+      allow read: if isTeacherInClass(classId) || (isEmailVerified() && request.auth.uid == studentUid);
+      allow write: if hasNoProtectedMetadata() && (
+        isTeacherInClass(classId) || (
+          isEmailVerified() &&
+          request.auth.uid == studentUid &&
+          isStudentInClass(classId) &&
+          request.resource.size < 524288000 &&
+          request.resource.contentType != null && (
+            request.resource.contentType.matches('video/.*') ||
+            request.resource.contentType.matches('image/.*') ||
+            request.resource.contentType.matches('audio/.*') ||
+            request.resource.contentType == 'application/pdf' ||
+            request.resource.contentType == 'application/zip' ||
+            request.resource.contentType == 'application/x-zip-compressed' ||
+            request.resource.contentType.matches('text/plain.*')
+          )
+        )
       );
       allow delete: if isTeacherInClass(classId);
     }
 
     match /projectMeetings/{classId}/{groupId}/{meetingId}/{fileName} {
-      allow read: if isTeacherInClass(classId) || isStudentInClass(classId);
-      allow write: if isSignedIn() &&
+      allow read: if isTeacherInClass(classId);
+      allow write: if isEmailVerified() &&
+        hasNoProtectedMetadata() &&
         request.resource.size < 262144000 && (
           (
             isTeacherInClass(classId) &&
@@ -219,8 +247,9 @@ service firebase.storage {
     }
 
     match /projectMeetings/{classId}/{groupId}/{meetingId}/photos/{photoId} {
-      allow read: if isTeacherInClass(classId) || isStudentInClass(classId);
+      allow read: if isTeacherInClass(classId);
       allow write: if isTeacherInClass(classId) &&
+                      hasNoProtectedMetadata() &&
                       request.resource.size < 10485760 &&
                       request.resource.contentType.matches('image/.*');
       allow delete: if isTeacherInClass(classId);
@@ -232,6 +261,7 @@ service firebase.storage {
       // (protected by firestore.rules) without querying Cloud Storage SDK directly.
       allow read: if isTeacherInClass(classId);
       allow write: if isTeacherInClass(classId) &&
+                      hasNoProtectedMetadata() &&
                       request.resource.size < 5242880 &&
                       request.resource.contentType.matches('image/.*');
       allow delete: if isTeacherInClass(classId);

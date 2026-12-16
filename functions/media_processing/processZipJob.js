@@ -63,13 +63,31 @@ export const processZipJob = onDocumentCreated({
 
     console.log(`Downloading ${videos.length} videos to ${tempDir}`);
 
+    const sanitizeSegment = (val, fallback) =>
+      String(val || fallback).replace(/[^A-Za-z0-9._-]/g, '_').replace(/\.+/g, '_').slice(0, 80) || fallback;
+
+    const assertScopedVideoPath = (videoPath) => {
+      if (typeof videoPath !== 'string' || !videoPath.trim()) {
+        throw new Error('Missing video storage path in zip job.');
+      }
+      const clean = videoPath.trim().replace(/^\/+/, '');
+      if (clean.includes('..') || clean.includes('\\')) {
+        throw new Error(`Invalid traversal in video storage path: ${videoPath}`);
+      }
+      if (!classId || !clean.startsWith(`videos/${classId}/`)) {
+        throw new Error(`Unauthorized cross-class video path in zip job: ${videoPath}`);
+      }
+      return clean;
+    };
+
     const buildVideoFilename = (video, idx) => {
       const parsedDate = toDateSafe(video.startTime);
       const formattedStartTime = !isNaN(parsedDate.getTime())
         ? parsedDate.toISOString().replace(/:/g, '-').replace(/\..+/, '').replace('T', '_')
         : `clip_${idx}`;
-      const safeEmail = (video.studentEmail || 'unknown').replace(/[@.]/g, '_');
-      return `${video.classId || classId || 'class'}_${safeEmail}_${formattedStartTime}_${idx}.mp4`;
+      const safeEmail = sanitizeSegment((video.studentEmail || 'unknown').replace(/[@.]/g, '_'), 'unknown');
+      const safeClass = sanitizeSegment(video.classId || classId || 'class', 'class');
+      return `${safeClass}_${safeEmail}_${formattedStartTime}_${idx}.mp4`;
     };
 
     const DOWNLOAD_CONCURRENCY = 10;
@@ -77,9 +95,13 @@ export const processZipJob = onDocumentCreated({
       const chunk = videos.slice(i, i + DOWNLOAD_CONCURRENCY);
       await Promise.all(chunk.map((video, offset) => {
         const idx = i + offset;
+        const scopedPath = assertScopedVideoPath(video.path);
         const newFileName = buildVideoFilename(video, idx);
-        const tempFilePath = path.join(tempDir, newFileName);
-        return bucket.file(video.path).download({ destination: tempFilePath });
+        const tempFilePath = path.resolve(tempDir, newFileName);
+        if (!tempFilePath.startsWith(path.resolve(tempDir) + path.sep)) {
+          throw new Error(`Unsafe zip temp path rejected: ${newFileName}`);
+        }
+        return bucket.file(scopedPath).download({ destination: tempFilePath });
       }));
     }
 

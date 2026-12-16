@@ -16,6 +16,7 @@ import { functions } from '../../firebase-config';
 import PasskeyPasswordFallbackForm from './PasskeyPasswordFallbackForm';
 import CameraQrScannerModal from './CameraQrScannerModal';
 import { decodeQrFromImageFile } from '../../utils/qrCodeDecoder';
+import { parseSafeInternalPasskeyUrl } from '../../utils/qrUrlUtils';
 import './passkey.css';
 
 const PasskeyMobileLoginView = () => {
@@ -71,25 +72,13 @@ const PasskeyMobileLoginView = () => {
     setIsCameraScannerOpen(false);
     if (!scannedUrl) return;
 
-    try {
-      let parsedUrl;
-      if (scannedUrl.startsWith('http://') || scannedUrl.startsWith('https://')) {
-        parsedUrl = new URL(scannedUrl);
-      } else if (scannedUrl.startsWith('/')) {
-        parsedUrl = new URL(scannedUrl, window.location.origin);
-      }
-
-      if (parsedUrl) {
-        window.location.href = parsedUrl.href;
-        return;
-      }
-    } catch (e) {
-      console.warn('[PasskeyMobileLoginView] Error parsing scanned QR URL:', e);
+    const safeHref = parseSafeInternalPasskeyUrl(scannedUrl);
+    if (safeHref) {
+      window.location.href = safeHref;
+      return;
     }
 
-    if (scannedUrl.includes('http')) {
-      window.location.href = scannedUrl;
-    }
+    setPhotoError('Invalid QR code: please scan an official classroom passkey QR code.');
   };
 
   useEffect(() => {

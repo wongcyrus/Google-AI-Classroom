@@ -78,6 +78,7 @@ To provision a brand-new GCP/Firebase project from scratch with all APIs, databa
 1. **Terraform Apply (`terraform/`)**:
    - Initializes Terraform with isolated per-project state (`${PROJECT_ID}.tfstate`).
    - Provisions all cloud resources.
+   - Enables Identity Platform request logging, GCP Data Access Audit Logs (`firestore.googleapis.com`, `storage.googleapis.com`, `identitytoolkit.googleapis.com`), and 90-day `_Default` Cloud Logging retention.
    - Generates project-specific `web-app/.env` and `functions/config.js`.
 2. **Firebase Context Switch**:
    - Sets `firebase use <PROJECT_ID>`.

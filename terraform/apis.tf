@@ -27,7 +27,9 @@ locals {
     "iamcredentials.googleapis.com",
     "cloudtasks.googleapis.com",
     "drive.googleapis.com",
-    "secretmanager.googleapis.com"
+    "secretmanager.googleapis.com",
+    "logging.googleapis.com",
+    "monitoring.googleapis.com"
   ]
 }
 

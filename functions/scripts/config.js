@@ -56,8 +56,8 @@ export const TEACHER_USERNAME_REGEX = process.env.TEACHER_USERNAME_REGEX ? new R
 // Default fallback to student for ambiguous / same-domain signups
 export const DEFAULT_TO_STUDENT = process.env.DEFAULT_TO_STUDENT !== 'false';
 
-// Whitelist of accounts permitted to share physical smartphone passkeys across roles (e.g. testing dual student/teacher on one device)
-export const PASSKEY_DEVICE_SHARING_WHITELIST = (process.env.PASSKEY_DEVICE_SHARING_WHITELIST || 'cywong@vtc.edu.hk,t-cywong@stu.vtc.edu.hk')
+// Whitelist of accounts permitted to share physical smartphone passkeys across roles (configure via env var if needed)
+export const PASSKEY_DEVICE_SHARING_WHITELIST = (process.env.PASSKEY_DEVICE_SHARING_WHITELIST || '')
   .split(',')
   .map(d => d.trim().toLowerCase())
   .filter(Boolean);
@@ -95,17 +95,18 @@ export function deriveUserRole(email) {
     return null;
   }
 
-  // 1. Username Regex check takes precedence if configured
-  if (STUDENT_USERNAME_REGEX && STUDENT_USERNAME_REGEX.test(username)) {
+  const exactStudentDomain = STUDENT_EMAIL_DOMAINS.some(d => d === '*' || domain === d);
+  const exactTeacherDomain = TEACHER_EMAIL_DOMAINS.some(d => d === '*' || domain === d);
+
+  // 1. Username Regex check takes precedence ONLY within matching domain boundaries
+  if (isStudentDomain && STUDENT_USERNAME_REGEX && STUDENT_USERNAME_REGEX.test(username)) {
     return 'student';
   }
-  if (TEACHER_USERNAME_REGEX && TEACHER_USERNAME_REGEX.test(username)) {
+  if (isTeacherDomain && (!isStudentDomain || exactTeacherDomain) && TEACHER_USERNAME_REGEX && TEACHER_USERNAME_REGEX.test(username)) {
     return 'teacher';
   }
 
   // 2. Check for same-domain or wildcard overlap
-  const exactStudentDomain = STUDENT_EMAIL_DOMAINS.some(d => d === '*' || domain === d);
-  const exactTeacherDomain = TEACHER_EMAIL_DOMAINS.some(d => d === '*' || domain === d);
   const isSameDomain = exactStudentDomain && exactTeacherDomain;
 
   if (isSameDomain) {

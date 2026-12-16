@@ -50,23 +50,30 @@ export const getAttendanceData = onCall({
 
   const classData = classSnap.data() || {};
   const isAdminCaller = request.auth?.token?.role === 'admin';
+  if (!isAdminCaller && request.auth?.token?.email_verified !== true) {
+    throw new HttpsError('permission-denied', 'Email verification is required.');
+  }
+  const hasTeacherRole = isAdminCaller || request.auth?.token?.role === 'teacher';
   const callerUid = request.auth?.uid;
   const callerEmail = (request.auth?.token?.email || '').trim().toLowerCase();
-  const isClassTeacher = isAdminCaller ||
-    Boolean(
-      callerUid && (
-        classData.ownerUid === callerUid ||
-        classData.teacherUid === callerUid ||
-        classData.createdBy === callerUid ||
-        (classData.teachers && typeof classData.teachers === 'object' && classData.teachers[callerUid])
+  const isClassTeacher = isAdminCaller || (
+    hasTeacherRole && (
+      Boolean(
+        callerUid && (
+          classData.ownerUid === callerUid ||
+          classData.teacherUid === callerUid ||
+          classData.createdBy === callerUid ||
+          (classData.teachers && typeof classData.teachers === 'object' && classData.teachers[callerUid])
+        )
+      ) ||
+      Boolean(
+        callerEmail && (
+          (classData.teacherEmail && String(classData.teacherEmail).trim().toLowerCase() === callerEmail) ||
+          (Array.isArray(classData.teacherEmails) && classData.teacherEmails.some(e => typeof e === 'string' && e.trim().toLowerCase() === callerEmail))
+        )
       )
-    ) ||
-    Boolean(
-      callerEmail && (
-        (classData.teacherEmail && String(classData.teacherEmail).trim().toLowerCase() === callerEmail) ||
-        (Array.isArray(classData.teacherEmails) && classData.teacherEmails.some(e => typeof e === 'string' && e.trim().toLowerCase() === callerEmail))
-      )
-    );
+    )
+  );
 
   if (!isClassTeacher) {
     throw new HttpsError('permission-denied', 'Only teachers assigned to this class can access attendance data.');
@@ -469,24 +476,31 @@ export const getStudentLessons = onCall({
 
   const classData = classSnap.data() || {};
   const isAdminCaller = request.auth?.token?.role === 'admin';
+  if (!isAdminCaller && request.auth?.token?.email_verified !== true) {
+    throw new HttpsError('permission-denied', 'Email verification is required.');
+  }
+  const hasTeacherRole = isAdminCaller || request.auth?.token?.role === 'teacher';
   const callerUid = request.auth?.uid;
   const callerEmail = (request.auth?.token?.email || '').trim().toLowerCase();
 
-  const isClassTeacher = isAdminCaller ||
-    Boolean(
-      callerUid && (
-        classData.ownerUid === callerUid ||
-        classData.teacherUid === callerUid ||
-        classData.createdBy === callerUid ||
-        (classData.teachers && typeof classData.teachers === 'object' && classData.teachers[callerUid])
+  const isClassTeacher = isAdminCaller || (
+    hasTeacherRole && (
+      Boolean(
+        callerUid && (
+          classData.ownerUid === callerUid ||
+          classData.teacherUid === callerUid ||
+          classData.createdBy === callerUid ||
+          (classData.teachers && typeof classData.teachers === 'object' && classData.teachers[callerUid])
+        )
+      ) ||
+      Boolean(
+        callerEmail && (
+          (classData.teacherEmail && String(classData.teacherEmail).trim().toLowerCase() === callerEmail) ||
+          (Array.isArray(classData.teacherEmails) && classData.teacherEmails.some(e => typeof e === 'string' && e.trim().toLowerCase() === callerEmail))
+        )
       )
-    ) ||
-    Boolean(
-      callerEmail && (
-        (classData.teacherEmail && String(classData.teacherEmail).trim().toLowerCase() === callerEmail) ||
-        (Array.isArray(classData.teacherEmails) && classData.teacherEmails.some(e => typeof e === 'string' && e.trim().toLowerCase() === callerEmail))
-      )
-    );
+    )
+  );
 
   const isEnrolledStudent = Boolean(
     callerUid && classData.students && typeof classData.students === 'object' && classData.students[callerUid]

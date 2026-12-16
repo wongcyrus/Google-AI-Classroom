@@ -176,7 +176,7 @@ import {
   handleReconcileLectureRecordings,
 } from './processLectureSubtitles.js';
 
-const teacherAuth = { uid: 'teacher_1', token: { email: 'teacher_1@vtc.edu.hk', role: 'teacher' } };
+const teacherAuth = { uid: 'teacher_1', token: { email: 'teacher_1@vtc.edu.hk', role: 'teacher', email_verified: true } };
 
 describe('processLectureSubtitles Callable Cloud Function Handler', () => {
   beforeEach(() => {
@@ -198,7 +198,7 @@ describe('processLectureSubtitles Callable Cloud Function Handler', () => {
 
     await expect(
       processLectureSubtitles({
-        auth: { uid: 'other_teacher', token: { role: 'teacher', email: 'other@vtc.edu.hk' } },
+        auth: { uid: 'other_teacher', token: { role: 'teacher', email: 'other@vtc.edu.hk', email_verified: true } },
         data: { classId: 'c1', sessionId: 's1' },
       })
     ).rejects.toMatchObject({ code: 'permission-denied' });

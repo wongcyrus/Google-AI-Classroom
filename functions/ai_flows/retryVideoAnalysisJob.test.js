@@ -119,7 +119,7 @@ describe('retryVideoAnalysisJob (functions/ai_flows/retryVideoAnalysisJob.js)', 
       });
 
     await expect(
-      retryVideoAnalysisJob({ auth: { uid: 'other_teacher', token: { role: 'teacher' } }, data: { jobId: 'job_1' } })
+      retryVideoAnalysisJob({ auth: { uid: 'other_teacher', token: { role: 'teacher', email_verified: true } }, data: { jobId: 'job_1' } })
     ).rejects.toThrow(/Only teachers assigned to this class/);
   });
 
@@ -145,7 +145,7 @@ describe('retryVideoAnalysisJob (functions/ai_flows/retryVideoAnalysisJob.js)', 
     });
 
     await expect(
-      retryVideoAnalysisJob({ auth: { uid: 'user_1' }, data: { jobId: 'job_none' } })
+      retryVideoAnalysisJob({ auth: { uid: 'user_1', token: { role: 'teacher', email_verified: true } }, data: { jobId: 'job_none' } })
     ).rejects.toThrow(/Could not find any failed videos to retry/);
   });
 
@@ -179,7 +179,7 @@ describe('retryVideoAnalysisJob (functions/ai_flows/retryVideoAnalysisJob.js)', 
       });
 
     const result = await retryVideoAnalysisJob({
-      auth: { uid: 'user_teacher' },
+      auth: { uid: 'user_teacher', token: { role: 'teacher', email_verified: true } },
       data: { jobId: 'master_job_1' },
     });
 
@@ -244,7 +244,7 @@ describe('retryVideoAnalysisJob (functions/ai_flows/retryVideoAnalysisJob.js)', 
     });
 
     const result = await retryVideoAnalysisJob({
-      auth: { uid: 'teacher_1' },
+      auth: { uid: 'teacher_1', token: { role: 'teacher', email_verified: true } },
       data: { jobId: 'master_job_ai' },
     });
 
@@ -270,7 +270,7 @@ describe('retryVideoAnalysisJob (functions/ai_flows/retryVideoAnalysisJob.js)', 
 
     await expect(
       retryVideoAnalysisJob({
-        auth: { uid: 'teacher_1' },
+        auth: { uid: 'teacher_1', token: { role: 'teacher', email_verified: true } },
         data: { jobId: 'master_job_err' },
       })
     ).rejects.toThrow(/Failed to process retry for job/);

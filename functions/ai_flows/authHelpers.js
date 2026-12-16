@@ -7,8 +7,7 @@ export function isAdminCaller(auth) {
 
 export function isVerifiedAuthCaller(auth) {
   if (isAdminCaller(auth)) return true;
-  // Firebase ID tokens explicitly set email_verified boolean; block real unverified tokens.
-  return auth?.token?.email_verified !== false;
+  return auth?.token?.email_verified === true;
 }
 
 export function isTeacherRoleCaller(auth) {
@@ -21,6 +20,7 @@ export function isTeacherInClassData(classData, auth) {
   if (!auth?.uid && !isAdminCaller(auth)) return false;
   if (isAdminCaller(auth)) return true;
   if (!isVerifiedAuthCaller(auth)) return false;
+  if (auth.token?.role !== 'teacher') return false;
   if (!classData || typeof classData !== 'object') return false;
 
   const uid = auth.uid;

@@ -68,3 +68,48 @@ variable "smtp_port" {
   description = "SMTP server port (e.g. 465 for SSL, 587 for TLS)"
   default     = 465
 }
+
+variable "enable_data_access_audit_logs" {
+  type        = bool
+  description = "Enable GCP Data Access Audit Logs (ADMIN_READ, DATA_READ, DATA_WRITE) for configured services"
+  default     = true
+}
+
+variable "audit_log_services" {
+  type        = set(string)
+  description = "GCP services for which Data Access Audit Logs are enabled"
+  default = [
+    "firestore.googleapis.com",
+    "storage.googleapis.com",
+    "identitytoolkit.googleapis.com"
+  ]
+}
+
+variable "audit_log_exempted_members" {
+  type        = set(string)
+  description = "Optional IAM members exempted from Data Access logging to control log volume/cost"
+  default     = []
+}
+
+variable "default_log_retention_days" {
+  type        = number
+  description = "Retention period in days for the _Default Cloud Logging bucket"
+  default     = 90
+
+  validation {
+    condition     = var.default_log_retention_days >= 1 && var.default_log_retention_days <= 3650
+    error_message = "default_log_retention_days must be between 1 and 3650 days."
+  }
+}
+
+variable "enable_email_password_signin" {
+  type        = bool
+  description = "Whether to enable Identity Platform email/password sign-in (defaults to false for hardened deployments)"
+  default     = false
+}
+
+variable "enforce_app_check_services" {
+  type        = set(string)
+  description = "Additional Firebase/GCP service IDs to enforce Firebase App Check on (e.g. firestore.googleapis.com, firebasestorage.googleapis.com)"
+  default     = []
+}

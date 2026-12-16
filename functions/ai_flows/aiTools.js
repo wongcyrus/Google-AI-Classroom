@@ -1,9 +1,23 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { ai } from './ai.js';
 import { z } from 'genkit';
 import { FieldValue, getFirestore } from 'firebase-admin/firestore';
 import { getAuth } from 'firebase-admin/auth';
 
 const adminAuth = getAuth();
+const toolScopeStorage = new AsyncLocalStorage();
+
+/**
+ * Pins classId / studentUid / studentEmail for any Genkit tool invoked within fn,
+ * preventing LLM prompt injection from targeting other classes or students.
+ */
+export function runWithToolScope(scope, fn) {
+  return toolScopeStorage.run(scope || {}, fn);
+}
+
+function getActiveToolScope() {
+  return toolScopeStorage.getStore() || null;
+}
 
 export const sendMessageToStudent = ai.defineTool(
   {
@@ -18,7 +32,10 @@ export const sendMessageToStudent = ai.defineTool(
   },
   async (input) => {
     console.log('sendMessageToStudent input:', input);
-    const { studentUid, message, classId } = input;
+    const scope = getActiveToolScope();
+    const studentUid = scope?.studentUid || input.studentUid;
+    const classId = scope?.classId || input.classId;
+    const { message } = input;
     try {
       const db = getFirestore();
       const studentMessagesRef = db.collection('students').doc(studentUid).collection('messages');
@@ -53,7 +70,11 @@ export const recordIrregularity = ai.defineTool(
   },
   async (input) => {
     console.log('recordIrregularity input:', input);
-    const { studentUid, studentEmail, title, message, imageUrl, classId } = input;
+    const scope = getActiveToolScope();
+    const studentUid = scope?.studentUid || input.studentUid;
+    const studentEmail = scope?.studentEmail || input.studentEmail;
+    const classId = scope?.classId || input.classId;
+    const { title, message, imageUrl } = input;
     try {
       const db = getFirestore();
       const irregularitiesRef = db.collection('irregularities');
@@ -143,9 +164,11 @@ export const recordAudioIrregularity = ai.defineTool(
   },
   async (input) => {
     console.log('recordAudioIrregularity input:', input);
+    const scope = getActiveToolScope();
+    const studentUid = scope?.studentUid || input.studentUid;
+    const studentEmail = scope?.studentEmail || input.studentEmail || '';
+    const classId = scope?.classId || input.classId || '';
     const {
-      studentUid,
-      studentEmail = '',
       title,
       message,
       transcriptSnippet = '',
@@ -153,7 +176,6 @@ export const recordAudioIrregularity = ai.defineTool(
       imageUrl = '',
       speakerCount = 1,
       riskLevel = 'medium',
-      classId = '',
     } = input;
     try {
       const db = getFirestore();
@@ -270,7 +292,10 @@ export const sendMessageToTeacher = ai.defineTool(
   },
   async (input) => {
     console.log('sendMessageToTeacher input:', input);
-    const { classId, message, studentUid } = input;
+    const scope = getActiveToolScope();
+    const classId = scope?.classId || input.classId;
+    const studentUid = scope?.studentUid || input.studentUid;
+    const { message } = input;
     try {
       const db = getFirestore();
       const classRef = db.collection('classes').doc(classId);
@@ -612,7 +637,11 @@ export const recordAudioAudit = ai.defineTool(
   },
   async (input) => {
     console.log('recordAudioAudit input:', input);
-    const { classId, studentUid, studentEmail, verdict, speakerCount, summary, transcript, audioUrl } = input;
+    const scope = getActiveToolScope();
+    const classId = scope?.classId || input.classId;
+    const studentUid = scope?.studentUid || input.studentUid;
+    const studentEmail = scope?.studentEmail || input.studentEmail;
+    const { verdict, speakerCount, summary, transcript, audioUrl } = input;
     try {
       const db = getFirestore();
       const auditRef = db.collection('classes').doc(classId).collection('audio_audits').doc(studentUid);

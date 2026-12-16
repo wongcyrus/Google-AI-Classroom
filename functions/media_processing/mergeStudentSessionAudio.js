@@ -29,7 +29,7 @@ function runFfmpegCommand(cmd) {
  * Core execution logic for merging student voice session clips.
  */
 export async function executeMergeStudentSessionAudio(
-  { classId, studentUid, startTime, endTime, auth },
+  { classId, studentUid, startTime, endTime, auth, internalSystemCall = false },
   overrides = {}
 ) {
   const currentDb = overrides.db || db;
@@ -44,16 +44,18 @@ export async function executeMergeStudentSessionAudio(
     throw new HttpsError('invalid-argument', 'studentUid is required.');
   }
 
-  if (auth === null) {
-    throw new HttpsError('unauthenticated', 'User must be authenticated to merge student session audio.');
-  }
-
-  // 1. Verify caller authorization if called externally via onCall
+  // 1. Strictly enforce caller authentication and class-teacher authorization unless explicitly invoked internally
   let callerUid = 'system';
-  if (auth && !auth.isSystem && auth.uid !== 'system') {
+  if (!internalSystemCall) {
+    if (!auth || !auth.uid) {
+      throw new HttpsError('unauthenticated', 'User must be authenticated to merge student session audio.');
+    }
+    const isAdmin = auth.token?.role === 'admin';
+    if (!isAdmin && auth.token?.email_verified !== true) {
+      throw new HttpsError('permission-denied', 'Email verification is required.');
+    }
     callerUid = auth.uid;
-    const callerEmail = auth.token?.email || '';
-    const isGlobalTeacher = auth.token?.role === 'teacher' || auth.token?.role === 'admin';
+    const callerEmailNorm = String(auth.token?.email || '').trim().toLowerCase();
 
     const classDocRef = currentDb.doc(`classes/${classId}`);
     const classDoc = await classDocRef.get();
@@ -62,13 +64,21 @@ export async function executeMergeStudentSessionAudio(
     }
 
     const classData = classDoc.data() || {};
-    const isClassTeacher =
-      (classData.teacherEmails && classData.teacherEmails.includes(callerEmail)) ||
-      (classData.teachers && (classData.teachers[callerUid] || Object.values(classData.teachers).includes(callerEmail))) ||
+    const hasTeacherRole = isAdmin || auth.token?.role === 'teacher';
+    const isClassTeacher = hasTeacherRole && Boolean(
+      (callerEmailNorm && Array.isArray(classData.teacherEmails) &&
+        classData.teacherEmails.some((e) => typeof e === 'string' && e.trim().toLowerCase() === callerEmailNorm)) ||
+      (classData.teachers && typeof classData.teachers === 'object' && (
+        Boolean(classData.teachers[callerUid]) ||
+        (callerEmailNorm && Object.values(classData.teachers).some((v) => typeof v === 'string' && v.trim().toLowerCase() === callerEmailNorm))
+      )) ||
       classData.teacherUid === callerUid ||
-      classData.teacherEmail === callerEmail;
+      classData.ownerUid === callerUid ||
+      classData.createdBy === callerUid ||
+      (callerEmailNorm && typeof classData.teacherEmail === 'string' && classData.teacherEmail.trim().toLowerCase() === callerEmailNorm)
+    );
 
-    if (!isGlobalTeacher && !isClassTeacher) {
+    if (!isAdmin && !isClassTeacher) {
       throw new HttpsError('permission-denied', 'Only teachers assigned to this class can merge student audio sessions.');
     }
   }
@@ -330,11 +340,15 @@ export const mergeStudentSessionAudio = onCall({
   memory: '512MiB',
   timeoutSeconds: 300,
 }, async (request) => {
+  if (!request.auth?.uid) {
+    throw new HttpsError('unauthenticated', 'User must be authenticated to merge student session audio.');
+  }
   return executeMergeStudentSessionAudio({
     classId: request.data?.classId,
     studentUid: request.data?.studentUid,
     startTime: request.data?.startTime,
     endTime: request.data?.endTime,
     auth: request.auth,
+    internalSystemCall: false,
   });
 });

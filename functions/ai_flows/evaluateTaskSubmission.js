@@ -2,6 +2,7 @@ import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import { onTaskDispatched } from 'firebase-functions/v2/tasks';
 import { getFirestore } from 'firebase-admin/firestore';
 import { getStorage } from 'firebase-admin/storage';
+import { assertScopedStoragePath } from './storagePathUtils.js';
 import { getFunctions } from 'firebase-admin/functions';
 import { CORS_ORIGINS, FUNCTION_REGION } from './config.js';
 import { generateWithResilience } from './analysisFlows.js';
@@ -217,12 +218,15 @@ export const handleEvaluateTaskSubmission = async ({
 
   const storage = getStorage();
   const bucketName = storage.bucket().name;
-  const effectiveVideoPath =
+  const rawEffectiveVideoPath =
     resolvedVideoPath ||
     `classes/${classId}/tasks/${taskId}/submissions/${studentUid}/attempt_${attemptNumber}.mp4`;
-  const gcsUri = effectiveVideoPath.startsWith('gs://')
-    ? effectiveVideoPath
-    : `gs://${bucketName}/${effectiveVideoPath.replace(/^\/+/, '')}`;
+  const effectiveVideoPath = assertScopedStoragePath(
+    rawEffectiveVideoPath,
+    [`classes/${classId}/tasks/`, `videos/${classId}/`],
+    { bucketName }
+  );
+  const gcsUri = `gs://${bucketName}/${effectiveVideoPath}`;
 
   const rawCustomPrompt = (taskData.selectedPromptText || '').trim();
   const resolvedCustomPrompt = rawCustomPrompt

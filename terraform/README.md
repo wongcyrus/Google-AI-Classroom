@@ -10,12 +10,13 @@ This directory contains the Infrastructure as Code (IaC) configuration to provis
 
 ## 📋 What This Provisions Automatically
 
-1. **APIs**: Enables all 27 required GCP/Firebase services (`cloudfunctions`, `cloudbuild`, `run`, `eventarc`, `pubsub`, `cloudscheduler`, `cloudtasks`, `drive`, `artifactregistry`, `firebasestorage`, `firestore`, `identitytoolkit`, etc.).
+1. **APIs**: Enables all 30 required GCP/Firebase services (`cloudfunctions`, `cloudbuild`, `run`, `eventarc`, `pubsub`, `cloudscheduler`, `cloudtasks`, `drive`, `artifactregistry`, `firebasestorage`, `firestore`, `identitytoolkit`, `logging`, `monitoring`, etc.).
 2. **Firestore**: Creates the `(default)` Firestore Native Database in your chosen region (default: `asia-east2`).
 3. **Storage**: Provisions `gs://<project_id>.firebasestorage.app` and pre-creates the regional Functions v2 staging bucket to prevent deployment race conditions.
-4. **Authentication**: Automatically enables Google Cloud Identity Platform (GCIP) and Email/Password sign-in.
+4. **Authentication**: Automatically enables Google Cloud Identity Platform (GCIP), Email/Password sign-in, and Identity Platform request logging (`monitoring.request_logging`).
 5. **IAM Security Roles**: Binds all necessary Eventarc, PubSub, Cloud Run, and Storage Admin permissions.
 6. **Config Generation**: Registers the Firebase Web App and automatically writes `web-app/.env` and `functions/config.js`.
+7. **GCP Cloud Audit Logging & Retention (`logging.tf`)**: Enables `ADMIN_READ`, `DATA_READ`, and `DATA_WRITE` Cloud Audit Logs for Firestore, Cloud Storage, and Identity Toolkit, and configures 90-day retention on the `_Default` Cloud Logging bucket.
 
 ---
 
