@@ -101,6 +101,7 @@ CUSTOM_DOMAINS_RAW=$(grep -E "^VITE_CUSTOM_DOMAINS=" "$ENV_FILE" 2>/dev/null | c
 STUDENT_REGEX_RAW=$(grep -E "^VITE_STUDENT_USERNAME_REGEX=" "$ENV_FILE" 2>/dev/null | cut -d'=' -f2- | tr -d '\r"' || true)
 TEACHER_REGEX_RAW=$(grep -E "^VITE_TEACHER_USERNAME_REGEX=" "$ENV_FILE" 2>/dev/null | cut -d'=' -f2- | tr -d '\r"' || true)
 DEFAULT_TO_STUDENT_RAW=$(grep -E "^VITE_DEFAULT_TO_STUDENT=" "$ENV_FILE" 2>/dev/null | cut -d'=' -f2- | tr -d '\r"' || true)
+DISABLE_SELF_SIGNUP_RAW=$(grep -E "^VITE_DISABLE_SELF_SIGNUP=" "$ENV_FILE" 2>/dev/null | cut -d'=' -f2- | tr -d '\r"' || true)
 
 for d in functions/*/ ; do
     if [ -f "${d}package.json" ]; then
@@ -112,6 +113,7 @@ for d in functions/*/ ; do
         [ -n "$STUDENT_REGEX_RAW" ] && echo "STUDENT_USERNAME_REGEX=$STUDENT_REGEX_RAW" >> "$FUNC_ENV_FILE"
         [ -n "$TEACHER_REGEX_RAW" ] && echo "TEACHER_USERNAME_REGEX=$TEACHER_REGEX_RAW" >> "$FUNC_ENV_FILE"
         [ -n "$DEFAULT_TO_STUDENT_RAW" ] && echo "DEFAULT_TO_STUDENT=$DEFAULT_TO_STUDENT_RAW" >> "$FUNC_ENV_FILE"
+        [ -n "$DISABLE_SELF_SIGNUP_RAW" ] && echo "DISABLE_SELF_SIGNUP=$DISABLE_SELF_SIGNUP_RAW" >> "$FUNC_ENV_FILE"
         if [ "$IS_DEV_ENV" = "true" ]; then
             echo "ALLOW_LOCALHOST_ORIGINS=true" >> "$FUNC_ENV_FILE"
         fi

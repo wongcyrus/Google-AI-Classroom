@@ -148,6 +148,18 @@ variable "enable_email_password_signin" {
   default     = false
 }
 
+variable "disable_self_signup" {
+  type        = bool
+  description = "When true (fail-closed default), blocks all client-side account self-registration at Google Identity Platform edge and in beforeusercreated; accounts must be provisioned via Admin SDK"
+  default     = true
+}
+
+variable "disable_user_deletion" {
+  type        = bool
+  description = "When true (fail-closed default), prevents end users from deleting their own Auth accounts via client APIs"
+  default     = true
+}
+
 variable "enforce_app_check_services" {
   type        = set(string)
   description = "Firebase/GCP service IDs to enforce Firebase App Check on (fail-closed default enforces Firestore & Storage)"

@@ -483,6 +483,19 @@ describe('AuthComponent Component', () => {
     await new Promise((r) => setTimeout(r, 30));
     expect(initFn).toHaveBeenCalledTimes(1);
   });
+
+  it('hides Register button and displays pre-provisioned account note when VITE_DISABLE_SELF_SIGNUP is true', () => {
+    vi.stubEnv('VITE_DISABLE_SELF_SIGNUP', 'true');
+    try {
+      render(<AuthComponent />);
+      expect(screen.queryByRole('button', { name: /Register/i })).not.toBeInTheDocument();
+      expect(screen.getByText(/Accounts are pre-provisioned by your instructor/i)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Sign In/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Forgot Password\?/i })).toBeInTheDocument();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 });
 
 

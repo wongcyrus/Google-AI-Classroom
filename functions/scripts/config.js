@@ -112,6 +112,9 @@ export const TEACHER_USERNAME_REGEX = safeCompileUsernameRegex(
 // Fail-closed by default: ambiguous/unmatched usernames return null unless explicitly opted in
 export const DEFAULT_TO_STUDENT = process.env.DEFAULT_TO_STUDENT === 'true';
 
+// When true, all client-side self-signup attempts are rejected in beforeusercreated (defense-in-depth alongside Identity Platform disabled_user_signup)
+export const DISABLE_SELF_SIGNUP = process.env.DISABLE_SELF_SIGNUP === 'true';
+
 // Whitelist of accounts permitted to share physical smartphone passkeys across roles (empty by default)
 export const PASSKEY_DEVICE_SHARING_WHITELIST = (process.env.PASSKEY_DEVICE_SHARING_WHITELIST || '')
   .split(',')

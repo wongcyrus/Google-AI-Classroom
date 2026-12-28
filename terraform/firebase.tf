@@ -123,6 +123,7 @@ VITE_TEACHER_DOMAINS=${var.teacher_email_domains}
 VITE_STUDENT_USERNAME_REGEX=${var.student_username_regex}
 VITE_TEACHER_USERNAME_REGEX=${var.teacher_username_regex}
 VITE_DEFAULT_TO_STUDENT=${var.default_to_student}
+VITE_DISABLE_SELF_SIGNUP=${var.disable_self_signup}
 VITE_CUSTOM_DOMAINS=${join(",", var.custom_domains)}
 VITE_FIREBASE_AI_BACKEND=vertex
 VITE_VERTEX_AI_LOCATION=global

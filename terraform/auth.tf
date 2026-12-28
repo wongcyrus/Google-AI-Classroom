@@ -12,6 +12,13 @@ resource "google_identity_platform_config" "auth" {
     }
   }
 
+  client {
+    permissions {
+      disabled_user_signup   = var.disable_self_signup
+      disabled_user_deletion = var.disable_user_deletion
+    }
+  }
+
   authorized_domains = distinct(concat(
     [
       "${var.project_id}.firebaseapp.com",

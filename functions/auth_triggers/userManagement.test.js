@@ -247,6 +247,25 @@ describe('User Management Logic (functions/auth_triggers/userManagement.js)', ()
         )
       ).rejects.toThrow(/pre-enrolled in a class or provisioned by an administrator/i);
     });
+
+    it('blocks ALL client self-signup attempts when disableSelfSignup is enabled', async () => {
+      const mockDb = createMockFirestore({
+        preEnrolledTeacher: false,
+        preEnrolledClasses: []
+      });
+
+      await expect(
+        handleBeforeUserCreatedLogic(
+          { data: { uid: 'any_uid', email: 'student@school.edu' } },
+          {
+            db: mockDb,
+            disableSelfSignup: true,
+            deriveUserRole: () => 'student',
+            FieldValue: mockFieldValue
+          }
+        )
+      ).rejects.toThrow(/Self-registration is disabled/i);
+    });
   });
 
   describe('handleGetAllSystemStudentEmailsLogic', () => {

@@ -20,6 +20,7 @@ import './AuthComponent.css';
 
 const AuthComponent = ({ unverifiedUser }) => {
   const isMobile = isHandheldPhone();
+  const isSelfSignupDisabled = import.meta.env.VITE_DISABLE_SELF_SIGNUP === 'true';
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -65,6 +66,10 @@ const AuthComponent = ({ unverifiedUser }) => {
   const handleRegister = async (e) => {
     if (e && e.preventDefault) e.preventDefault();
     if (isLoading) return;
+    if (isSelfSignupDisabled) {
+      setError('Self-registration is disabled. Please contact your instructor or use Forgot Password? to activate your provisioned account.');
+      return;
+    }
 
     const cleanEmail = email.trim().toLowerCase();
     if (!isValidInstitutionalEmail(cleanEmail)) {
@@ -589,15 +594,23 @@ const AuthComponent = ({ unverifiedUser }) => {
                   'Sign In'
                 )}
               </button>
-              <button 
-                type="button" 
-                onClick={handleRegister} 
-                className="auth-register-btn secondary-btn"
-                disabled={isLoading}
-              >
-                Register
-              </button>
+              {!isSelfSignupDisabled && (
+                <button 
+                  type="button" 
+                  onClick={handleRegister} 
+                  className="auth-register-btn secondary-btn"
+                  disabled={isLoading}
+                >
+                  Register
+                </button>
+              )}
             </div>
+
+            {isSelfSignupDisabled && (
+              <p className="auth-provisioned-note" style={{ margin: '0.25rem 0 0', fontSize: '0.8rem', color: '#94a3b8', textAlign: 'center', lineHeight: 1.4 }}>
+                Accounts are pre-provisioned by your instructor. First time signing in? Click <strong>Forgot Password?</strong> below to set your password.
+              </p>
+            )}
 
             <button 
               type="button" 

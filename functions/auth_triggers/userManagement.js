@@ -5,7 +5,7 @@ import { HttpsError, onCall } from 'firebase-functions/v2/https';
 import { getFirestore, FieldValue } from 'firebase-admin/firestore';
 import { getAuth } from 'firebase-admin/auth';
 import { logger } from 'firebase-functions';
-import { FUNCTION_REGION, CORS_ORIGINS, deriveUserRole, isTeacherDomainEmail, getAllowedEmailDomainsDescription } from './config.js';
+import { FUNCTION_REGION, CORS_ORIGINS, DISABLE_SELF_SIGNUP, deriveUserRole, isTeacherDomainEmail, getAllowedEmailDomainsDescription } from './config.js';
 
 const db = getFirestore();
 const adminAuth = getAuth();
@@ -468,6 +468,17 @@ export async function handleBeforeUserCreatedLogic(event, customDeps = {}) {
   const currentDeriveRole = customDeps.deriveUserRole || deriveUserRole;
   const currentGetAllowed = customDeps.getAllowedEmailDomainsDescription || getAllowedEmailDomainsDescription;
   const currentFieldValue = customDeps.FieldValue || FieldValue;
+  const selfSignupDisabled = customDeps.disableSelfSignup !== undefined
+    ? Boolean(customDeps.disableSelfSignup)
+    : (DISABLE_SELF_SIGNUP || process.env.DISABLE_SELF_SIGNUP === 'true');
+
+  if (selfSignupDisabled) {
+    logger.warn(`Blocked client self-signup attempt for ${event?.data?.email || 'unknown'} (self-signup disabled).`);
+    throw new HttpsError(
+      'permission-denied',
+      'Self-registration is disabled. Accounts are provisioned by your instructor or administrator.'
+    );
+  }
 
   const user = event?.data;
   const { uid, email } = user || {};
