@@ -11,23 +11,19 @@
  *    flags when a student is no longer on the exemption whitelist.
  *
  * Usage:
- *   node scripts/backfill-pii-isolation.mjs [projectId] [--dry-run]
- *   Default projectId: it114115-dev-2026
+ *   node scripts/backfill-pii-isolation.mjs --project=<PROJECT_ID> [--confirm-production] [--dry-run]
  */
 
 import { initializeApp } from 'firebase-admin/app';
 import { getFirestore, FieldValue } from 'firebase-admin/firestore';
 import { getAuth } from 'firebase-admin/auth';
+import { resolveExplicitProjectId } from '../admin/scripts/_projectGuard.mjs';
 
 const args = process.argv.slice(2);
 const dryRun = args.includes('--dry-run');
-const projectIdArg = args.find((a) => !a.startsWith('-'));
-const projectId = (projectIdArg || process.env.GCLOUD_PROJECT || process.env.GOOGLE_CLOUD_PROJECT || 'it114115-dev-2026').trim();
-
-delete process.env.GCLOUD_PROJECT;
-delete process.env.GOOGLE_CLOUD_PROJECT;
-delete process.env.CLOUDSDK_CORE_PROJECT;
-process.env.GOOGLE_CLOUD_QUOTA_PROJECT = projectId;
+const projectId = resolveExplicitProjectId({
+  usage: 'node scripts/backfill-pii-isolation.mjs --project=<PROJECT_ID> [--confirm-production] [--dry-run]',
+});
 
 export const PUBLIC_STUDENT_CONFIG_FIELDS = [
   'name',

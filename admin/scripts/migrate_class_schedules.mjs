@@ -7,10 +7,8 @@
  * Always takes a full JSON backup of the classes and their subcollections prior to executing changes.
  * 
  * Usage:
- *   node admin/scripts/migrate_class_schedules.mjs --project=it114115-dev-2026 --dry-run
- *   node admin/scripts/migrate_class_schedules.mjs --project=it114115-dev-2026
- *   node admin/scripts/migrate_class_schedules.mjs --project=it114115-2627 --dry-run
- *   node admin/scripts/migrate_class_schedules.mjs --project=it114115-2627
+ *   node admin/scripts/migrate_class_schedules.mjs --project=<PROJECT_ID> --dry-run
+ *   node admin/scripts/migrate_class_schedules.mjs --project=<PROJECT_ID> [--confirm-production]
  */
 
 import { initializeApp } from 'firebase-admin/app';
@@ -18,6 +16,7 @@ import { getFirestore } from 'firebase-admin/firestore';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { resolveExplicitProjectId } from './_projectGuard.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -27,7 +26,9 @@ function parseArgs() {
   const args = {
     dryRun: false,
     backupOnly: false,
-    project: process.env.GCLOUD_PROJECT || process.env.GOOGLE_CLOUD_PROJECT || 'it114115-dev-2026',
+    project: resolveExplicitProjectId({
+      usage: 'node admin/scripts/migrate_class_schedules.mjs --project=<PROJECT_ID> [--confirm-production] [--dry-run]',
+    }),
   };
 
   for (const arg of process.argv.slice(2)) {
@@ -35,8 +36,6 @@ function parseArgs() {
       args.dryRun = true;
     } else if (arg === '--backup-only') {
       args.backupOnly = true;
-    } else if (arg.startsWith('--project=')) {
-      args.project = arg.split('=')[1].trim();
     }
   }
   return args;

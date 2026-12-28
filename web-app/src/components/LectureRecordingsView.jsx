@@ -2494,7 +2494,7 @@ export default function LectureRecordingsView({
                                 <strong>Add Authorized JavaScript Origins:</strong> Add this site origin:
                                 <div style={{ margin: '4px 0' }}>
                                   <code style={{ background: '#edf2f7', padding: '2px 6px', borderRadius: '4px' }}>
-                                    {typeof window !== 'undefined' ? window.location.origin : 'https://it114115-2627.web.app'}
+                                    {typeof window !== 'undefined' ? window.location.origin : 'https://<your-project-id>.web.app'}
                                   </code>
                                 </div>
                               </li>

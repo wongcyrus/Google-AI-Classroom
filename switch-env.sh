@@ -3,8 +3,8 @@ set -euo pipefail
 
 # ==============================================================================
 # Instant Environment Switcher (Dev <-> Prod)
-# Hardened: Never overwrites tracked functions/config.js or cors.json with
-# stale/wildcard inline templates; uses exact project allowlist matching.
+# Hardened: Reads project IDs exclusively from local gitignored .deploy.env so
+# real GCP project IDs and live URLs are never committed to source control.
 # ==============================================================================
 
 if [ $# -lt 1 ] || [ -z "${1:-}" ]; then
@@ -13,38 +13,56 @@ if [ $# -lt 1 ] || [ -z "${1:-}" ]; then
     exit 1
 fi
 
-ENV_TARGET="$1"
+if [ ! -f ".deploy.env" ]; then
+    echo "🚨 CRITICAL SAFETY ABORT: Local .deploy.env not found!"
+    echo "   Copy .deploy.env.example to .deploy.env and configure DEV_PROJECT_ID / PROD_PROJECT_ID."
+    exit 1
+fi
 
-case "$ENV_TARGET" in
-  dev|development|it114115-dev-2026)
-    PROJECT_ID="it114115-dev-2026"
+# shellcheck disable=SC1091
+source ".deploy.env"
+DEV_PROJECT_ID="${DEV_PROJECT_ID:-}"
+PROD_PROJECT_ID="${PROD_PROJECT_ID:-}"
+
+is_valid_configured_project() {
+    local pid="$1"
+    [ -n "$pid" ] &&
+        [[ "$pid" != your-*-project-id ]] &&
+        [[ "$pid" =~ ^[a-z][a-z0-9-]{4,28}[a-z0-9]$ ]]
+}
+
+ENV_TARGET="$1"
+PROJECT_ID=""
+ENV_FILE=""
+ENV_NAME=""
+FIREBASE_ALIAS=""
+IS_DEV_ENV="false"
+
+if [ "$ENV_TARGET" = "dev" ] || [ "$ENV_TARGET" = "development" ] || { is_valid_configured_project "$DEV_PROJECT_ID" && [ "$ENV_TARGET" = "$DEV_PROJECT_ID" ]; }; then
+    if ! is_valid_configured_project "$DEV_PROJECT_ID"; then
+        echo "🚨 CRITICAL SAFETY ABORT: DEV_PROJECT_ID is not validly configured in .deploy.env."
+        exit 1
+    fi
+    PROJECT_ID="$DEV_PROJECT_ID"
     ENV_FILE="web-app/.env.dev"
     ENV_NAME="Development"
     FIREBASE_ALIAS="dev"
     IS_DEV_ENV="true"
-    ;;
-  prod|production|it114115-2627)
-    PROJECT_ID="it114115-2627"
+elif [ "$ENV_TARGET" = "prod" ] || [ "$ENV_TARGET" = "production" ] || { is_valid_configured_project "$PROD_PROJECT_ID" && [ "$ENV_TARGET" = "$PROD_PROJECT_ID" ]; }; then
+    if ! is_valid_configured_project "$PROD_PROJECT_ID"; then
+        echo "🚨 CRITICAL SAFETY ABORT: PROD_PROJECT_ID is not validly configured in .deploy.env."
+        exit 1
+    fi
+    PROJECT_ID="$PROD_PROJECT_ID"
     ENV_FILE="web-app/.env.prod"
     ENV_NAME="Production"
     FIREBASE_ALIAS="prod"
     IS_DEV_ENV="false"
-    ;;
-  *)
-    echo "🚨 CRITICAL SAFETY ABORT: Target environment '$ENV_TARGET' is not permitted in this repo!"
-    echo "Allowed targets: dev (it114115-dev-2026), prod (it114115-2627)"
+else
+    echo "🚨 CRITICAL SAFETY ABORT: Target environment '$ENV_TARGET' is not permitted by .deploy.env!"
+    echo "Usage: ./switch-env.sh <dev|prod>"
     exit 1
-    ;;
-esac
-
-# Exact allowlist double-check (never regex =~)
-case "$PROJECT_ID" in
-  it114115-dev-2026|it114115-2627) ;;
-  *)
-    echo "🚨 CRITICAL SAFETY ABORT: Target project '$PROJECT_ID' is not permitted!"
-    exit 1
-    ;;
-esac
+fi
 
 echo "=========================================================="
 echo "🔄 Switching active environment to: $ENV_NAME ($PROJECT_ID)"

@@ -2,6 +2,7 @@ locals {
   services = [
     "serviceusage.googleapis.com",
     "cloudresourcemanager.googleapis.com",
+    "compute.googleapis.com",
     "firebase.googleapis.com",
     "firestore.googleapis.com",
     "firebasestorage.googleapis.com",

@@ -19,8 +19,11 @@ import { getAuth } from 'firebase-admin/auth';
 import { getFirestore } from 'firebase-admin/firestore';
 import fs from 'fs';
 import path from 'path';
+import { resolveExplicitProjectId } from './_projectGuard.mjs';
 
-const projectId = process.env.GCLOUD_PROJECT || process.env.GOOGLE_CLOUD_PROJECT || 'it114115-dev-2026';
+const projectId = resolveExplicitProjectId({
+  usage: 'node admin/scripts/export_users.mjs --project=<PROJECT_ID> [--confirm-production] --file=./users.csv',
+});
 
 try {
   initializeApp({ projectId });

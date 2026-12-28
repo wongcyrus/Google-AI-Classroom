@@ -24,13 +24,6 @@ service firebase.storage {
         request.auth.token.email != '';
     }
 
-    function isTeacher() {
-      return isSignedIn() && (
-        isAdmin() ||
-        (isEmailVerified() && 'role' in request.auth.token && request.auth.token.role == 'teacher')
-      );
-    }
-
     function hasNoProtectedMetadata() {
       return request.resource == null ||
         request.resource.metadata == null ||

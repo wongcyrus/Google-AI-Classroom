@@ -60,9 +60,12 @@ pubsub-debug.log*
 **/.docker/
 **/.kube/
 
-# Firebase runtime & cache
+# Firebase runtime, local aliases, deploy targets & generated CORS (never leak project IDs or URLs to Git!)
 **/.firebase/
+.firebaserc
 **/.firebaserc.local
+.deploy.env
+cors.json
 **/.genkit/
 
 # Terraform (Airtight State & Variables Prevention)

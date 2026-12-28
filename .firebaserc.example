@@ -1,0 +1,9 @@
+{
+  "projects": {
+    "default": "your-prod-project-id",
+    "dev": "your-dev-project-id",
+    "prod": "your-prod-project-id"
+  },
+  "targets": {},
+  "etags": {}
+}

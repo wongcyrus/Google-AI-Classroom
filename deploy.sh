@@ -1,7 +1,25 @@
 #!/bin/bash
 set -euo pipefail # Fail closed on any command, undefined var, or pipe failure
 
-# Require explicit environment selector or --project=<id>
+# Load local-only project ID mapping (never hardcoded in tracked files!)
+if [ ! -f ".deploy.env" ]; then
+    echo "🚨 CRITICAL SAFETY ABORT: Local .deploy.env not found!"
+    echo "   Copy .deploy.env.example to .deploy.env and set DEV_PROJECT_ID / PROD_PROJECT_ID."
+    exit 1
+fi
+# shellcheck disable=SC1091
+source ".deploy.env"
+DEV_PROJECT_ID="${DEV_PROJECT_ID:-}"
+PROD_PROJECT_ID="${PROD_PROJECT_ID:-}"
+
+is_valid_configured_project() {
+    local pid="$1"
+    [ -n "$pid" ] &&
+        [[ "$pid" != your-*-project-id ]] &&
+        [[ "$pid" =~ ^[a-z][a-z0-9-]{4,28}[a-z0-9]$ ]]
+}
+
+# Require explicit environment selector or --project <id>
 ENV_ARG=""
 if [ $# -ge 1 ] && { [ "$1" = "dev" ] || [ "$1" = "development" ] || [ "$1" = "prod" ] || [ "$1" = "production" ]; }; then
     ENV_ARG="$1"
@@ -11,9 +29,9 @@ fi
 # Detect target project ID safely
 TARGET_PROJECT=""
 if [ "$ENV_ARG" = "dev" ] || [ "$ENV_ARG" = "development" ]; then
-    TARGET_PROJECT="it114115-dev-2026"
+    TARGET_PROJECT="$DEV_PROJECT_ID"
 elif [ "$ENV_ARG" = "prod" ] || [ "$ENV_ARG" = "production" ]; then
-    TARGET_PROJECT="it114115-2627"
+    TARGET_PROJECT="$PROD_PROJECT_ID"
 fi
 
 PREV_ARG=""
@@ -24,27 +42,22 @@ for arg in "$@"; do
     PREV_ARG="$arg"
 done
 
-if [ -z "$TARGET_PROJECT" ]; then
-    echo "🚨 CRITICAL SAFETY ABORT: Target environment is required."
+if ! is_valid_configured_project "$TARGET_PROJECT"; then
+    echo "🚨 CRITICAL SAFETY ABORT: Valid target environment/project is required."
     echo "Usage: ./deploy.sh <dev|prod> [targets...]"
     exit 1
 fi
 
-# Exact allowlist validation (never regex =~)
+# Exact allowlist validation against .deploy.env (never regex =~)
 IS_DEV_PROJECT="false"
-case "$TARGET_PROJECT" in
-    it114115-dev-2026)
-        IS_DEV_PROJECT="true"
-        ;;
-    it114115-2627)
-        IS_DEV_PROJECT="false"
-        ;;
-    *)
-        echo "🚨 CRITICAL SAFETY ABORT: Target project '$TARGET_PROJECT' is not permitted in this repo!"
-        echo "Allowed projects: it114115-dev-2026, it114115-2627"
-        exit 1
-        ;;
-esac
+if is_valid_configured_project "$DEV_PROJECT_ID" && [ "$TARGET_PROJECT" = "$DEV_PROJECT_ID" ]; then
+    IS_DEV_PROJECT="true"
+elif is_valid_configured_project "$PROD_PROJECT_ID" && [ "$TARGET_PROJECT" = "$PROD_PROJECT_ID" ]; then
+    IS_DEV_PROJECT="false"
+else
+    echo "🚨 CRITICAL SAFETY ABORT: Target project '$TARGET_PROJECT' is not configured in .deploy.env!"
+    exit 1
+fi
 
 echo "🚀 Target Project for deployment: $TARGET_PROJECT"
 

@@ -1,10 +1,38 @@
 // CommonJS fail-closed CLI target project resolver for legacy .cjs/.js admin scripts.
+const fs = require('fs');
+const path = require('path');
+
 const PROJECT_ID_REGEX = /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/;
 const BLOCKED_PATTERNS = ['pytest', 'runner', 'default', 'cloudbuild'];
 
+function loadLocalDeployAliases() {
+  const aliases = {};
+  try {
+    const envPath = path.resolve(__dirname, '../../.deploy.env');
+    if (fs.existsSync(envPath)) {
+      const content = fs.readFileSync(envPath, 'utf8');
+      for (const line of content.split(/\r?\n/)) {
+        const match = line.match(/^\s*(DEV_PROJECT_ID|PROD_PROJECT_ID)\s*=\s*["']?([^"'\s#]+)["']?/);
+        if (!match) continue;
+        const [, key, val] = match;
+        if (PROJECT_ID_REGEX.test(val) && !/^your-.*-project-id$/.test(val)) {
+          if (key === 'DEV_PROJECT_ID') aliases.dev = val;
+          if (key === 'PROD_PROJECT_ID') aliases.prod = val;
+        }
+      }
+    }
+  } catch {
+    // Ignore local alias read errors
+  }
+  return aliases;
+}
+
 function isProductionProject(projectId) {
   if (!projectId) return true;
-  return projectId === 'it114115-2627' || (!projectId.includes('dev') && !projectId.includes('test'));
+  const aliases = loadLocalDeployAliases();
+  if (aliases.prod && projectId === aliases.prod) return true;
+  if (aliases.dev && projectId === aliases.dev) return false;
+  return !projectId.includes('dev') && !projectId.includes('test');
 }
 
 function resolveExplicitProjectId({

@@ -55,6 +55,12 @@ variable "student_email_domains" {
   default     = ""
 }
 
+variable "teacher_email_domains" {
+  type        = string
+  description = "Comma-separated institutional teacher email domains for web-app .env"
+  default     = ""
+}
+
 variable "google_client_id" {
   type        = string
   description = "Google OAuth 2.0 Web Client ID for Google Drive integration"
@@ -93,9 +99,9 @@ variable "enable_data_access_audit_logs" {
 
 variable "audit_log_services" {
   type        = set(string)
-  description = "GCP services for which Data Access Audit Logs are enabled"
+  description = "GCP services for which Data Access Audit Logs are enabled (GCP configures Cloud Firestore audit logging under datastore.googleapis.com)"
   default = [
-    "firestore.googleapis.com",
+    "datastore.googleapis.com",
     "storage.googleapis.com",
     "identitytoolkit.googleapis.com"
   ]

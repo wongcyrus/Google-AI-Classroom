@@ -1,8 +1,35 @@
 // Fail-closed CLI target project resolver for admin & maintenance scripts.
 // Never falls back to production, dev, or ambient gcloud/GCLOUD_PROJECT env vars.
+// Reads optional dev/prod aliases strictly from gitignored local .deploy.env.
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
 
 const PROJECT_ID_REGEX = /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/;
 const BLOCKED_PATTERNS = ['pytest', 'runner', 'default', 'cloudbuild'];
+
+function loadLocalDeployAliases() {
+  const aliases = {};
+  try {
+    const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+    const envPath = path.join(repoRoot, '.deploy.env');
+    if (fs.existsSync(envPath)) {
+      const content = fs.readFileSync(envPath, 'utf8');
+      for (const line of content.split(/\r?\n/)) {
+        const match = line.match(/^\s*(DEV_PROJECT_ID|PROD_PROJECT_ID)\s*=\s*["']?([^"'\s#]+)["']?/);
+        if (!match) continue;
+        const [, key, val] = match;
+        if (PROJECT_ID_REGEX.test(val) && !/^your-.*-project-id$/.test(val)) {
+          if (key === 'DEV_PROJECT_ID') aliases.dev = val;
+          if (key === 'PROD_PROJECT_ID') aliases.prod = val;
+        }
+      }
+    }
+  } catch {
+    // Ignore local alias read errors; explicit project IDs always work.
+  }
+  return aliases;
+}
 
 export function isValidProjectId(projectId) {
   return typeof projectId === 'string' && PROJECT_ID_REGEX.test(projectId);
@@ -10,7 +37,10 @@ export function isValidProjectId(projectId) {
 
 export function isProductionProject(projectId) {
   if (!projectId) return true;
-  return projectId === 'it114115-2627' || (!projectId.includes('dev') && !projectId.includes('test'));
+  const aliases = loadLocalDeployAliases();
+  if (aliases.prod && projectId === aliases.prod) return true;
+  if (aliases.dev && projectId === aliases.dev) return false;
+  return !projectId.includes('dev') && !projectId.includes('test');
 }
 
 export function resolveExplicitProjectId({
@@ -18,7 +48,7 @@ export function resolveExplicitProjectId({
   allowProduction = true,
   prodConfirmFlag = '--confirm-production',
   usage = '',
-  envAliases = { dev: 'it114115-dev-2026', prod: 'it114115-2627' },
+  envAliases = loadLocalDeployAliases(),
 } = {}) {
   let rawProject = null;
 
