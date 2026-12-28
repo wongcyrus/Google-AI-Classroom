@@ -441,9 +441,30 @@ CRITICAL RULES:
      * Connect to the Gemini Live WebSocket via Firebase AI Logic.
      */
     async connect() {
-      // Fail-closed guardrail: Require an authenticated verified instructor (never fail open when currentUser is null)
+      // Fail-closed guardrail: Require an authenticated verified instructor (prefer authoritative Auth custom claims)
       const currentUser = options.currentUser || auth?.currentUser;
-      if (!currentUser || !currentUser.email || !isTeacherEmail(currentUser.email)) {
+      if (!currentUser || !currentUser.email) {
+        throw new Error('Unauthorized: Gemini Live subtitle broadcast can only be initiated by verified instructors.');
+      }
+
+      let isAuthorizedInstructor = false;
+      if (options.role === 'teacher' || options.role === 'admin') {
+        isAuthorizedInstructor = true;
+      } else if (options.role === 'student') {
+        isAuthorizedInstructor = false;
+      } else if (typeof currentUser.getIdTokenResult === 'function') {
+        try {
+          const tokenResult = await currentUser.getIdTokenResult();
+          const claimRole = tokenResult?.claims?.role;
+          isAuthorizedInstructor = claimRole === 'teacher' || claimRole === 'admin';
+        } catch {
+          isAuthorizedInstructor = false;
+        }
+      } else {
+        isAuthorizedInstructor = isTeacherEmail(currentUser.email);
+      }
+
+      if (!isAuthorizedInstructor) {
         throw new Error('Unauthorized: Gemini Live subtitle broadcast can only be initiated by verified instructors.');
       }
 

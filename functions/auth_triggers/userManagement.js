@@ -5,7 +5,7 @@ import { HttpsError, onCall } from 'firebase-functions/v2/https';
 import { getFirestore, FieldValue } from 'firebase-admin/firestore';
 import { getAuth } from 'firebase-admin/auth';
 import { logger } from 'firebase-functions';
-import { FUNCTION_REGION, CORS_ORIGINS, deriveUserRole, getAllowedEmailDomainsDescription } from './config.js';
+import { FUNCTION_REGION, CORS_ORIGINS, deriveUserRole, isTeacherDomainEmail, getAllowedEmailDomainsDescription } from './config.js';
 
 const db = getFirestore();
 const adminAuth = getAuth();
@@ -113,12 +113,13 @@ const getOrCreateUsers = async (emails, userType) => {
         if (!email) continue;
 
         const derivedRole = deriveUserRole(email);
-        if (!derivedRole) {
+        const canMatchPromotedTeacher = expectedRole === 'teacher' && isTeacherDomainEmail(email);
+        if (!derivedRole && !canMatchPromotedTeacher) {
             logger.warn(`Invalid institutional email domain for '${email}'. Skipping.`);
             continue;
         }
 
-        if (derivedRole !== expectedRole) {
+        if (derivedRole !== expectedRole && !canMatchPromotedTeacher) {
             logger.warn(`Email '${email}' has a domain for a '${derivedRole}' but was added to a list for '${expectedRole}'. Skipping.`);
             continue;
         }

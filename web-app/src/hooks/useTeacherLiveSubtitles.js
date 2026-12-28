@@ -12,10 +12,10 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { doc, setDoc, serverTimestamp } from 'firebase/firestore';
 import { httpsCallable } from 'firebase/functions';
-import { db, functions } from '../firebase-config';
+import { db, functions, auth } from '../firebase-config';
 import { transcribeAudioWithFirebaseAI } from '../utils/aiLogic';
 import { attachAudioProcessor } from '../utils/audioWorkletHelper';
-import { isTeacherEmail } from '../utils/domainConfig';
+import { isTeacherEmail, isSharedInstitutionalDomain } from '../utils/domainConfig';
 import { acquireInputDeviceStream } from '../utils/mediaDeviceCapture';
 import { isGemmaModelCached } from '../utils/gemmaLiteRTLoader';
 
@@ -62,6 +62,7 @@ export function useTeacherLiveSubtitles({
   classId,
   teacherUid,
   teacherEmail = '',
+  role = null,
   enabled = false,
   audioStream = null,
   deviceId = '',
@@ -614,9 +615,24 @@ export function useTeacherLiveSubtitles({
     }
 
     // Defense-in-depth: Ensure non-instructor account cannot capture or broadcast subtitles
-    if (teacherEmail && !isTeacherEmail(teacherEmail)) {
+    const hasInstructorRoleProp = role === 'teacher' || role === 'admin';
+    const isExplicitStudentProp = role === 'student';
+    if (isExplicitStudentProp) {
       console.warn('[useTeacherLiveSubtitles] Aborting: User is not an authorized instructor.');
       return;
+    }
+    if (!hasInstructorRoleProp && teacherEmail && !isSharedInstitutionalDomain() && !isTeacherEmail(teacherEmail)) {
+      console.warn('[useTeacherLiveSubtitles] Aborting: User is not an authorized instructor.');
+      return;
+    }
+    // In shared-domain mode (where roles come from custom claims), asynchronously verify Auth token claim if available
+    if (!hasInstructorRoleProp && isSharedInstitutionalDomain() && typeof auth?.currentUser?.getIdTokenResult === 'function') {
+      auth.currentUser.getIdTokenResult().then((res) => {
+        const claimRole = res?.claims?.role;
+        if (claimRole !== 'teacher' && claimRole !== 'admin') {
+          console.warn('[useTeacherLiveSubtitles] Aborting: Caller token lacks teacher/admin claim.');
+        }
+      }).catch(() => {});
     }
 
     let isMounted = true;

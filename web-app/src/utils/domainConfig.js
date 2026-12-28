@@ -160,6 +160,16 @@ export function isValidInstitutionalEmail(email) {
 }
 
 /**
+ * Returns true when teachers and students share at least one institutional email domain
+ * without regex-based disambiguation (roles are distinguished via Firebase Auth custom claims).
+ * @returns {boolean}
+ */
+export function isSharedInstitutionalDomain() {
+  const hasOverlap = STUDENT_DOMAINS.some((d) => TEACHER_DOMAINS.includes(d));
+  return hasOverlap && !STUDENT_USERNAME_REGEX && !TEACHER_USERNAME_REGEX;
+}
+
+/**
  * Returns formatted human-readable list of allowed domains for UI validation and placeholders.
  * @returns {string} e.g. "@stu.vtc.edu.hk or @vtc.edu.hk"
  */

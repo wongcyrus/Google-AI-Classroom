@@ -11,7 +11,7 @@ import { httpsCallable } from 'firebase/functions';
 import QRCode from 'qrcode';
 import { auth, functions } from '../firebase-config';
 import { isGoogleChrome, getBrowserName, isHandheldPhone } from '../utils/browserDetection';
-import { isValidInstitutionalEmail, isStudentEmail, deriveRoleFromEmail, getAllowedDomainsDescription } from '../utils/domainConfig';
+import { isValidInstitutionalEmail, isStudentEmail, deriveRoleFromEmail, getAllowedDomainsDescription, isSharedInstitutionalDomain } from '../utils/domainConfig';
 import {
   computeClientDesktopQrToken,
   DEFAULT_DESKTOP_QR_ROTATION_INTERVAL_SEC,
@@ -113,7 +113,7 @@ const AuthComponent = ({ unverifiedUser }) => {
       return;
     }
 
-    if (isStudentEmail(cleanEmail) && !isChrome && !isMobile) {
+    if (!isSharedInstitutionalDomain() && isStudentEmail(cleanEmail) && !isChrome && !isMobile) {
       setError(`Google Chrome is strictly required for students. Detected: ${detectedBrowser}. Please reopen this page in Google Chrome.`);
       return;
     }
@@ -518,14 +518,20 @@ const AuthComponent = ({ unverifiedUser }) => {
             />
             {email.trim().includes('@') && (
               <div className="auth-email-hint" style={{ marginTop: '0.35rem', fontSize: '0.78rem', color: '#94a3b8' }}>
-                {deriveRoleFromEmail(email.trim()) === 'student' && (
-                  <span style={{ color: '#38bdf8' }}>🎓 Recognized as Student account</span>
-                )}
-                {deriveRoleFromEmail(email.trim()) === 'teacher' && (
-                  <span style={{ color: '#34d399' }}>👨‍🏫 Recognized as Teacher account</span>
-                )}
-                {deriveRoleFromEmail(email.trim()) === null && (
-                  <span style={{ color: '#f87171' }}>⚠️ Domain not recognized ({getAllowedDomainsDescription()})</span>
+                {isSharedInstitutionalDomain() && isValidInstitutionalEmail(email.trim()) ? (
+                  <span style={{ color: '#38bdf8' }}>✅ Valid institutional domain ({getAllowedDomainsDescription()})</span>
+                ) : (
+                  <>
+                    {deriveRoleFromEmail(email.trim()) === 'student' && (
+                      <span style={{ color: '#38bdf8' }}>🎓 Recognized as Student account</span>
+                    )}
+                    {deriveRoleFromEmail(email.trim()) === 'teacher' && (
+                      <span style={{ color: '#34d399' }}>👨‍🏫 Recognized as Teacher account</span>
+                    )}
+                    {deriveRoleFromEmail(email.trim()) === null && (
+                      <span style={{ color: '#f87171' }}>⚠️ Domain not recognized ({getAllowedDomainsDescription()})</span>
+                    )}
+                  </>
                 )}
               </div>
             )}

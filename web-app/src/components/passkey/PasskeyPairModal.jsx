@@ -12,8 +12,32 @@ import { isTeacherEmail, isPasskeySharingWhitelisted } from '../../utils/domainC
 import { functions, db } from '../../firebase-config';
 import './passkey.css';
 
-const PasskeyPairModal = ({ show, onClose, user, classId }) => {
-  const isTeacher = Boolean(user?.email && isTeacherEmail(user.email));
+const PasskeyPairModal = ({ show, onClose, user, classId, role = null }) => {
+  const [claimRole, setClaimRole] = useState(null);
+  useEffect(() => {
+    let active = true;
+    if (role) {
+      setClaimRole(role);
+      return () => { active = false; };
+    }
+    if (typeof user?.getIdTokenResult === 'function') {
+      user.getIdTokenResult()
+        .then((res) => {
+          if (active) setClaimRole(res?.claims?.role || null);
+        })
+        .catch(() => {
+          if (active) setClaimRole(null);
+        });
+    } else {
+      setClaimRole(null);
+    }
+    return () => { active = false; };
+  }, [role, user]);
+
+  const effectiveRole = role || claimRole;
+  const isTeacher = effectiveRole
+    ? (effectiveRole === 'teacher' || effectiveRole === 'admin')
+    : Boolean(user?.email && isTeacherEmail(user.email));
   const isWhitelisted = Boolean(user?.email && isPasskeySharingWhitelisted(user.email));
   const canUnlink = isTeacher || isWhitelisted;
   const [qrDataUrl, setQrDataUrl] = useState('');

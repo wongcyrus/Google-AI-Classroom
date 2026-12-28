@@ -177,6 +177,16 @@ export function deriveUserRole(email) {
   return null;
 }
 
+export function isTeacherDomainEmail(email) {
+  if (!email || typeof email !== 'string' || !email.includes('@')) return false;
+  const cleanEmail = email.trim().toLowerCase();
+  const atIndex = cleanEmail.lastIndexOf('@');
+  const username = cleanEmail.substring(0, atIndex);
+  const domain = cleanEmail.substring(atIndex + 1);
+  if (!username || !domain) return false;
+  return TEACHER_EMAIL_DOMAINS.includes(domain);
+}
+
 export function getAllowedEmailDomainsDescription() {
   const allDomains = [...STUDENT_EMAIL_DOMAINS, ...TEACHER_EMAIL_DOMAINS].map((d) => '@' + d);
   return [...new Set(allDomains)].join(' or ');

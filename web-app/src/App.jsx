@@ -609,7 +609,8 @@ const MainHeader = ({ onLogout, user, role }) => {
         <PasskeyPairModal 
           show={showPasskeyModal} 
           onClose={() => setShowPasskeyModal(false)} 
-          user={user} 
+          user={user}
+          role={role}
         />
       )}
 

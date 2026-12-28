@@ -61,6 +61,24 @@ variable "teacher_email_domains" {
   default     = ""
 }
 
+variable "student_username_regex" {
+  type        = string
+  description = "Optional username regex for student disambiguation in shared-domain setups"
+  default     = ""
+}
+
+variable "teacher_username_regex" {
+  type        = string
+  description = "Optional username regex for teacher disambiguation in shared-domain setups"
+  default     = ""
+}
+
+variable "default_to_student" {
+  type        = bool
+  description = "When teachers and students share the same email domain, default open signups strictly to student role (teachers promoted via admin script)"
+  default     = false
+}
+
 variable "google_client_id" {
   type        = string
   description = "Google OAuth 2.0 Web Client ID for Google Drive integration"
