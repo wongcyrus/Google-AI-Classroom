@@ -25,7 +25,8 @@ import {
 describe('functions/ai_flows/config.js Suite', () => {
   it('exports valid system constants', () => {
     expect(FUNCTION_REGION).toBeDefined();
-    expect(CORS_ORIGINS).toBe(true);
+    expect(Array.isArray(CORS_ORIGINS)).toBe(true);
+    expect(CORS_ORIGINS).not.toContain('*');
     expect(AI_MODEL).toBe('gemini-3.5-flash-lite');
     expect(AI_TRANSCRIBE_MODEL).toBe('gemini-3.5-transcribe');
     expect(DEFAULT_LECTURE_AI_MODEL).toBe('gemini-3.8-flash');

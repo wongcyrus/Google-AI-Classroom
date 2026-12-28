@@ -1,7 +1,12 @@
 import { initializeApp, applicationDefault } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
+import { resolveExplicitProjectId } from './scripts/_projectGuard.mjs';
 
-const projectId = process.env.GOOGLE_CLOUD_PROJECT || 'it114115-2627';
+const projectId = resolveExplicitProjectId({
+  allowProduction: true,
+  prodConfirmFlag: '--confirm-production',
+  usage: 'node admin/fix_class_prompts.mjs <projectId> [--confirm-production]',
+});
 initializeApp({
   credential: applicationDefault(),
   projectId: projectId,

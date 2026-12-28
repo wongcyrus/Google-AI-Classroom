@@ -43,6 +43,7 @@ vi.mock('./quotaManagement.js', () => ({
 }));
 
 vi.mock('./cost.js', () => ({
+  assertAllowedAiModel: vi.fn((model, fallback = 'gemini-3.5-flash-lite') => model || fallback),
   estimateCost: vi.fn().mockReturnValue(0.0001),
   calculateCost: vi.fn().mockReturnValue(0.00012),
   extractUsageTokens: vi.fn((res) => {

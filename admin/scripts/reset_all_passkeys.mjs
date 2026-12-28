@@ -1,7 +1,13 @@
 import { initializeApp } from 'firebase-admin/app';
 import { getFirestore, FieldValue } from 'firebase-admin/firestore';
+import { resolveExplicitProjectId } from './_projectGuard.mjs';
 
-const targetProjects = ['it114115-2627', 'it114115-dev-2026'];
+const targetProject = resolveExplicitProjectId({
+  allowProduction: true,
+  prodConfirmFlag: '--confirm-production',
+  usage: 'node admin/scripts/reset_all_passkeys.mjs <projectId> [--confirm-production]',
+});
+const targetProjects = [targetProject];
 
 async function clearWhitelistAndReset() {
   for (const projectId of targetProjects) {

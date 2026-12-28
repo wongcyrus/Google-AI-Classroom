@@ -1,24 +1,36 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
-import { db, auth } from '../../firebase-config';
+import { db, auth, functions } from '../../firebase-config';
+import { signInWithCustomToken } from 'firebase/auth';
+import { httpsCallable } from 'firebase/functions';
 import { doc, setDoc, getDoc, deleteDoc, onSnapshot, serverTimestamp } from 'firebase/firestore';
 import { LANGUAGE_LABELS, getLanguageLabel } from '../../hooks/useStudentLiveSubtitles';
 import './PublicLiveView.css';
+
+function createSecureSpectatorSuffix() {
+  if (typeof crypto !== 'undefined') {
+    if (typeof crypto.randomUUID === 'function') {
+      return crypto.randomUUID().replace(/-/g, '').slice(0, 16);
+    }
+    if (typeof crypto.getRandomValues === 'function') {
+      const bytes = new Uint8Array(8);
+      crypto.getRandomValues(bytes);
+      return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+    }
+  }
+  throw new Error('Cryptographically secure random generator is unavailable.');
+}
 
 function getOrCreateSpectatorId() {
   if (auth?.currentUser?.uid) return auth.currentUser.uid;
   try {
     const existing = sessionStorage.getItem('public_spectator_uid');
-    if (existing) return existing;
-    const rand =
-      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-        ? crypto.randomUUID().replace(/-/g, '').slice(0, 12)
-        : `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
-    const generated = `anon_spectator_${rand}`;
+    if (existing && /^anon_spectator_[A-Za-z0-9_-]{8,64}$/.test(existing)) return existing;
+    const generated = `anon_spectator_${createSecureSpectatorSuffix()}`;
     sessionStorage.setItem('public_spectator_uid', generated);
     return generated;
   } catch {
-    return `anon_spectator_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+    return `anon_spectator_${createSecureSpectatorSuffix()}`;
   }
 }
 
@@ -124,18 +136,28 @@ export default function PublicLiveView() {
     setPinError(null);
 
     try {
-      // Writing to screenBroadcastViewers with pin validates against Firestore security rules
-      const viewerDocRef = doc(db, `classes/${classId}/screenBroadcastViewers/${currentUid}`);
+      // Server-side PIN verification mints a class-scoped spectator custom token (prevents zero-PIN bypass)
+      const verifyPinFn = httpsCallable(functions, 'verifyPublicBroadcastPin');
+      const verifyRes = await verifyPinFn({ classId, pin: trimmed });
+      const customToken = verifyRes?.data?.customToken;
+      if (!customToken) {
+        throw new Error('Failed to establish spectator session token.');
+      }
+      await signInWithCustomToken(auth, customToken);
+
+      const spectatorViewerId = authUid && /^anon_spectator_[A-Za-z0-9_-]{8,64}$/.test(authUid)
+        ? authUid
+        : `anon_spectator_${createSecureSpectatorSuffix()}`;
+      const viewerDocRef = doc(db, `classes/${classId}/screenBroadcastViewers/${spectatorViewerId}`);
       await setDoc(viewerDocRef, {
-        pin: trimmed,
         joinedAt: serverTimestamp(),
         isAnonymousSpectator: true,
-      });
+      }).catch(() => {});
 
       setIsPinVerified(true);
       setIsBroadcastActive(true);
     } catch (err) {
-      console.warn('[PublicLiveView] PIN verification denied by Firestore rules:', err);
+      console.warn('[PublicLiveView] PIN verification denied:', err);
       setPinError('Invalid PIN or presentation is not currently public. Please check the presentation screen.');
       setIsPinVerified(false);
     } finally {
@@ -191,7 +213,7 @@ export default function PublicLiveView() {
           sessionRetryAttempt = 0;
           if (snap.exists()) {
             const data = snap.data() || {};
-            const active = Boolean(data.isBroadcasting && (data.isPublic || data.savedIsPublic));
+            const active = Boolean(data.isBroadcasting && data.isPublic);
             setIsBroadcastActive(active);
             setSessionData(data);
 

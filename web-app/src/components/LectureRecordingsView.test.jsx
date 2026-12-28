@@ -1685,7 +1685,7 @@ describe('LectureRecordingsView Component', () => {
       fireEvent.click(downloadBtn);
     });
 
-    expect(window.open).toHaveBeenCalledWith('https://storage.googleapis.com/lecture.webm', '_blank');
+    expect(window.open).toHaveBeenCalledWith('https://storage.googleapis.com/lecture.webm', '_blank', 'noopener,noreferrer');
   });
 
   it('handles merging clips with ffmpeg and auto-triggering subtitles', async () => {

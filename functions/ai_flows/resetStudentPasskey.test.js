@@ -81,7 +81,7 @@ describe('resetStudentPasskey Callable Authorization', () => {
         data: { studentUid: 'student_123', classId: 'class_99' },
         auth: { uid: 'teacher_1', token: { role: 'teacher', email: 'teacher@vtc.edu.hk', email_verified: true } },
       })
-    ).rejects.toThrow(/not an enrolled student/);
+    ).rejects.toThrow(/not a matching enrolled student/);
   });
 
   it('allows verified class teacher to reset passkey of a student enrolled in their class', async () => {

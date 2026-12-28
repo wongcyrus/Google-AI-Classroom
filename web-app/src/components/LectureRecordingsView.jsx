@@ -28,6 +28,7 @@ import {
   DEFAULT_LECTURE_TRANSLATION_PROMPT,
 } from '../constants/promptRegistry';
 import { formatAiCost } from '../utils/formatters';
+import { toSafeDriveUrl, toSafeMediaUrl, openSafeExternalUrl, TRUSTED_MEDIA_HOSTS } from '../utils/safeUrl';
 import './LectureRecordingsView.css';
 
 export function formatFileSize(bytes) {
@@ -864,7 +865,7 @@ export default function LectureRecordingsView({
       setTimeout(() => setDownloadFeedback(''), 3000);
     } catch (err) {
       console.warn('[LectureRecordingsView] Direct blob download failed, falling back to new window:', err);
-      window.open(selectedRecording.videoUrl, '_blank');
+      openSafeExternalUrl(selectedRecording.videoUrl, { allowedHosts: TRUSTED_MEDIA_HOSTS });
       setDownloadFeedback('');
     } finally {
       setIsDownloadingVideo(false);
@@ -1814,9 +1815,9 @@ export default function LectureRecordingsView({
                   >
                     🎞️ Cloud Storage HTML5 Player (💬 Multilingual CC)
                   </button>
-                  {selectedRecording.youtubeUrl && (
+                  {toSafeMediaUrl(selectedRecording.youtubeUrl) && (
                     <a
-                      href={selectedRecording.youtubeUrl}
+                      href={toSafeMediaUrl(selectedRecording.youtubeUrl)}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="btn-open-youtube-external"
@@ -1824,9 +1825,9 @@ export default function LectureRecordingsView({
                       ▶️ Open on YouTube ↗
                     </a>
                   )}
-                  {(selectedRecording.driveWebViewLink || selectedRecording.driveFileId) && (
+                  {toSafeDriveUrl(selectedRecording.driveWebViewLink || (selectedRecording.driveFileId ? `https://drive.google.com/file/d/${encodeURIComponent(selectedRecording.driveFileId)}/view` : '')) && (
                     <a
-                      href={selectedRecording.driveWebViewLink || `https://drive.google.com/file/d/${selectedRecording.driveFileId}/view`}
+                      href={toSafeDriveUrl(selectedRecording.driveWebViewLink || `https://drive.google.com/file/d/${encodeURIComponent(selectedRecording.driveFileId)}/view`)}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="btn-open-drive-external"
@@ -2622,9 +2623,9 @@ VITE_GOOGLE_CLIENT_ID=xxxxxxxxxxxx-xxxxxxxxxxxxxxxxxxxxxxxx.apps.googleuserconte
                               );
                             })()}
 
-                            {selectedRecording.driveWebViewLink && (
+                            {toSafeDriveUrl(selectedRecording.driveWebViewLink) && (
                               <a
-                                href={selectedRecording.driveWebViewLink}
+                                href={toSafeDriveUrl(selectedRecording.driveWebViewLink)}
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 className="btn-open-drive"

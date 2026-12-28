@@ -230,6 +230,7 @@ export default function useLectureRecorder({
                   segmentIndex: String(item.segmentIndex || 1),
                   durationSeconds: String(item.duration || 60),
                   teacherEmail: item.teacherEmail || teacherEmail || '',
+                  isExam: item.isExam || item.isExamPeriod ? 'true' : 'false',
                 },
               });
               audioUrl = await getDownloadURL(audioUploadTask?.ref || audioRef);
@@ -257,6 +258,7 @@ export default function useLectureRecorder({
                 segmentIndex: String(item.segmentIndex || 1),
                 durationSeconds: String(item.duration || 60),
                 teacherEmail: item.teacherEmail || teacherEmail || '',
+                isExam: item.isExam || item.isExamPeriod ? 'true' : 'false',
               },
             });
 

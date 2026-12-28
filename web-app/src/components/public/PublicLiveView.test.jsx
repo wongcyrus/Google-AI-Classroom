@@ -8,6 +8,8 @@ import PublicLiveView from './PublicLiveView';
 const {
   mockAuth,
   mockSignInAnonymously,
+  mockSignInWithCustomToken,
+  mockVerifyPublicBroadcastPin,
   mockSetDoc,
   mockGetDoc,
   mockDeleteDoc,
@@ -22,6 +24,8 @@ const {
       currentUser: null,
     },
     mockSignInAnonymously: vi.fn(),
+    mockSignInWithCustomToken: vi.fn().mockResolvedValue({ user: { uid: 'spectator_CLASS_TALK_101' } }),
+    mockVerifyPublicBroadcastPin: vi.fn().mockResolvedValue({ data: { customToken: 'mock-spectator-token', classId: 'CLASS_TALK_101' } }),
     mockSetDoc: vi.fn(),
     mockGetDoc: vi.fn(),
     mockDeleteDoc: vi.fn(),
@@ -41,10 +45,16 @@ const {
 vi.mock('../../firebase-config', () => ({
   db: {},
   auth: mockAuth,
+  functions: {},
 }));
 
 vi.mock('firebase/auth', () => ({
   signInAnonymously: mockSignInAnonymously,
+  signInWithCustomToken: mockSignInWithCustomToken,
+}));
+
+vi.mock('firebase/functions', () => ({
+  httpsCallable: vi.fn(() => mockVerifyPublicBroadcastPin),
 }));
 
 vi.mock('firebase/firestore', () => ({
@@ -62,7 +72,9 @@ describe('PublicLiveView Component', () => {
     listenersMap.clear();
     errorListenersMap.clear();
     mockAuth.currentUser = null;
-    sessionStorage.setItem('public_spectator_uid', 'anon_spectator_123');
+    sessionStorage.setItem('public_spectator_uid', 'anon_spectator_12345678');
+    mockSignInWithCustomToken.mockResolvedValue({ user: { uid: 'spectator_CLASS_TALK_101' } });
+    mockVerifyPublicBroadcastPin.mockResolvedValue({ data: { customToken: 'mock-spectator-token', classId: 'CLASS_TALK_101' } });
     mockSetDoc.mockResolvedValue();
     mockGetDoc.mockResolvedValue({ exists: () => false });
     mockDeleteDoc.mockResolvedValue();
@@ -106,10 +118,11 @@ describe('PublicLiveView Component', () => {
     fireEvent.click(submitBtn);
 
     await waitFor(() => {
+      expect(mockVerifyPublicBroadcastPin).toHaveBeenCalledWith({ classId: 'CLASS_TALK_101', pin: '8833' });
+      expect(mockSignInWithCustomToken).toHaveBeenCalledWith(mockAuth, 'mock-spectator-token');
       expect(mockSetDoc).toHaveBeenCalledWith(
-        expect.objectContaining({ path: 'classes/CLASS_TALK_101/screenBroadcastViewers/anon_spectator_123' }),
+        expect.objectContaining({ path: 'classes/CLASS_TALK_101/screenBroadcastViewers/anon_spectator_12345678' }),
         expect.objectContaining({
-          pin: '8833',
           isAnonymousSpectator: true,
         })
       );
@@ -122,7 +135,7 @@ describe('PublicLiveView Component', () => {
   });
 
   it('displays error message when PIN verification fails with PERMISSION_DENIED', async () => {
-    mockSetDoc.mockRejectedValueOnce(new Error('PERMISSION_DENIED: Missing or insufficient permissions.'));
+    mockVerifyPublicBroadcastPin.mockRejectedValueOnce(new Error('PERMISSION_DENIED: Invalid presentation PIN.'));
 
     render(
       <MemoryRouter initialEntries={['/live/CLASS_TALK_101']}>
@@ -157,10 +170,11 @@ describe('PublicLiveView Component', () => {
     );
 
     await waitFor(() => {
+      expect(mockVerifyPublicBroadcastPin).toHaveBeenCalledWith({ classId: 'CLASS_TALK_101', pin: '4321' });
       expect(mockSetDoc).toHaveBeenCalledWith(
-        expect.objectContaining({ path: 'classes/CLASS_TALK_101/screenBroadcastViewers/anon_spectator_123' }),
+        expect.objectContaining({ path: 'classes/CLASS_TALK_101/screenBroadcastViewers/anon_spectator_12345678' }),
         expect.objectContaining({
-          pin: '4321',
+          isAnonymousSpectator: true,
         })
       );
       expect(listenersMap.get('classes/CLASS_TALK_101/screenBroadcast/session')).toBeDefined();
@@ -293,7 +307,7 @@ describe('PublicLiveView Component', () => {
     unmount();
 
     expect(mockDeleteDoc).toHaveBeenCalledWith(
-      expect.objectContaining({ path: 'classes/CLASS_TALK_101/screenBroadcastViewers/anon_spectator_123' })
+      expect.objectContaining({ path: 'classes/CLASS_TALK_101/screenBroadcastViewers/anon_spectator_12345678' })
     );
   });
 

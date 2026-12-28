@@ -5,17 +5,16 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
+import { resolveExplicitProjectId } from './_projectGuard.mjs';
+
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const explicitProjectArg = process.argv.slice(2).find(arg => !arg.startsWith('-'));
-const projectId = (explicitProjectArg || 'it114115-dev-2026').trim();
-
-// Sanitize ambient environment variables so Google SDKs never touch system default project
-delete process.env.GCLOUD_PROJECT;
-delete process.env.GOOGLE_CLOUD_PROJECT;
-delete process.env.CLOUDSDK_CORE_PROJECT;
-process.env.GOOGLE_CLOUD_QUOTA_PROJECT = projectId;
+const projectId = resolveExplicitProjectId({
+  allowProduction: true,
+  prodConfirmFlag: '--allow-prod-seed',
+  usage: 'node admin/scripts/seed_initial_data.mjs <projectId> [--allow-prod-seed]',
+});
 
 const app = initializeApp({ projectId }, `seed-app-${Date.now()}`);
 const auth = getAuth(app);

@@ -14,7 +14,7 @@ import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import { onDocumentCreated } from 'firebase-functions/v2/firestore';
 import { getFirestore, FieldValue } from 'firebase-admin/firestore';
 import { getStorage } from 'firebase-admin/storage';
-import { FUNCTION_REGION, AI_MODEL, DEFAULT_LECTURE_AI_MODEL } from './config.js';
+import { FUNCTION_REGION, CORS_ORIGINS, AI_MODEL, DEFAULT_LECTURE_AI_MODEL } from './config.js';
 import { generateWithResilience } from './analysisFlows.js';
 import { calculateCost, estimateCost, extractUsageTokens } from './cost.js';
 import { logJob } from './jobLogger.js';
@@ -858,7 +858,7 @@ export async function handleProcessLectureSubtitles(data = {}, context = {}) {
     if (!rawEffectiveStoragePath) {
       throw new HttpsError('invalid-argument', 'No storagePath found for this recording session.');
     }
-    const effectiveStoragePath = assertScopedStoragePath(rawEffectiveStoragePath, [`recordings/${classId}/`]);
+    const effectiveStoragePath = assertScopedStoragePath(rawEffectiveStoragePath, [`recordings/${classId}/`], { bucketName: storage.bucket().name });
 
     const rawTargetLanguages =
       (Array.isArray(targetLanguages) && targetLanguages.length > 0)
@@ -878,13 +878,28 @@ export async function handleProcessLectureSubtitles(data = {}, context = {}) {
       DEFAULT_LECTURE_AI_MODEL ||
       AI_MODEL;
 
-    // Strict guard: Gemini 2.5 is prohibited across all flows. Enforce Gemini 3.
+    // Strict guard: Gemini 2.5 is prohibited across all flows. Enforce allowlisted models.
     if (!candidateModel || candidateModel.includes('2.5')) {
       candidateModel = DEFAULT_LECTURE_AI_MODEL;
     }
-    const activeModel = candidateModel;
+    const { assertAllowedAiModel } = await import('./cost.js');
+    const activeModel = assertAllowedAiModel(candidateModel, DEFAULT_LECTURE_AI_MODEL);
 
-    // Resolve STT prompt from request, sttPromptId, or class default
+    const canAccessPromptDoc = (pData) => {
+      if (!pData || typeof pData !== 'object') return false;
+      if (pData.accessLevel === 'public' || pData.isSystem === true || pData.owner === 'system') return true;
+      const callerUid = context?.auth?.uid;
+      const isAdmin = context?.auth?.token?.role === 'admin';
+      if (isAdmin) return true;
+      if (!callerUid) return false;
+      if (pData.owner === callerUid) return true;
+      if (pData.accessLevel === 'shared' && Array.isArray(pData.sharedWith) && pData.sharedWith.includes(callerUid)) {
+        return true;
+      }
+      return false;
+    };
+
+    // Resolve STT prompt from request, sttPromptId (ACL-checked), or class default
     let resolvedSttPrompt = customSttPrompt || customPrompt || null;
     let resolvedSttPromptName = null;
     const effectiveSttPromptId = sttPromptId || promptId || null;
@@ -894,8 +909,12 @@ export async function handleProcessLectureSubtitles(data = {}, context = {}) {
         const promptSnap = await db.collection('prompts').doc(effectiveSttPromptId).get();
         if (promptSnap.exists) {
           const pData = promptSnap.data() || {};
-          resolvedSttPrompt = pData.promptText || null;
-          resolvedSttPromptName = pData.name || null;
+          if (canAccessPromptDoc(pData)) {
+            resolvedSttPrompt = pData.promptText || null;
+            resolvedSttPromptName = pData.name || null;
+          } else {
+            console.warn(`[processLectureSubtitles] Blocked unauthorized access to private sttPromptId ${effectiveSttPromptId}`);
+          }
         }
       } catch (err) {
         console.warn(`[processLectureSubtitles] Failed to fetch sttPromptId ${effectiveSttPromptId}:`, err.message);
@@ -918,7 +937,7 @@ export async function handleProcessLectureSubtitles(data = {}, context = {}) {
       }
     }
 
-    // Resolve Translation prompt from request, translationPromptId, or class default
+    // Resolve Translation prompt from request, translationPromptId (ACL-checked), or class default
     let resolvedTranslationPrompt = customTranslationPrompt || null;
     let resolvedTranslationPromptName = null;
 
@@ -927,8 +946,12 @@ export async function handleProcessLectureSubtitles(data = {}, context = {}) {
         const promptSnap = await db.collection('prompts').doc(translationPromptId).get();
         if (promptSnap.exists) {
           const pData = promptSnap.data() || {};
-          resolvedTranslationPrompt = pData.promptText || null;
-          resolvedTranslationPromptName = pData.name || null;
+          if (canAccessPromptDoc(pData)) {
+            resolvedTranslationPrompt = pData.promptText || null;
+            resolvedTranslationPromptName = pData.name || null;
+          } else {
+            console.warn(`[processLectureSubtitles] Blocked unauthorized access to private translationPromptId ${translationPromptId}`);
+          }
         }
       } catch (err) {
         console.warn(`[processLectureSubtitles] Failed to fetch translationPromptId ${translationPromptId}:`, err.message);
@@ -1030,7 +1053,19 @@ export async function handleProcessLectureSubtitles(data = {}, context = {}) {
       processingStartedAt: FieldValue.serverTimestamp(),
     });
 
-    const bucketName = process.env.STORAGE_BUCKET_NAME || storage.app?.options?.storageBucket || `${db.projectId || 'it114115-2627'}.firebasestorage.app`;
+    const resolvedProjectId =
+      db.projectId ||
+      process.env.GCLOUD_PROJECT ||
+      process.env.GOOGLE_CLOUD_PROJECT ||
+      '';
+    const bucketName =
+      process.env.STORAGE_BUCKET_NAME ||
+      storage.app?.options?.storageBucket ||
+      storage.bucket?.()?.name ||
+      (resolvedProjectId ? `${resolvedProjectId}.firebasestorage.app` : '');
+    if (!bucketName) {
+      throw new HttpsError('failed-precondition', 'Unable to resolve storage bucket for lecture subtitle processing.');
+    }
     const bucket = storage.bucket(bucketName);
 
     // Closed captions and lecture transcription strictly require ONLY the audio track.
@@ -1468,7 +1503,8 @@ Output valid JSON with this exact schema:
       const vttUrls = {};
       const srtUrls = {};
 
-      // Write .vtt and .srt files to Cloud Storage for each language
+      // Write .vtt and .srt files to Cloud Storage for each language (with explicit isExam metadata!)
+      const isExamMetadataFlag = (sessionData.isExam === true || sessionData.isExamPeriod === true) ? 'true' : 'false';
       for (const lang of allLanguages) {
         const vttContent = buildWebVTT(segments, lang);
         const srtContent = buildSRT(segments, lang);
@@ -1485,20 +1521,26 @@ Output valid JSON with this exact schema:
         await vttFile.save(vttContent, {
           contentType: 'text/vtt; charset=utf-8',
           metadata: {
-            classId,
-            sessionId,
-            language: lang,
-            metadata: { firebaseStorageDownloadTokens: vttToken },
+            metadata: {
+              firebaseStorageDownloadTokens: vttToken,
+              classId,
+              sessionId,
+              language: lang,
+              isExam: isExamMetadataFlag,
+            },
           },
         });
 
         await srtFile.save(srtContent, {
           contentType: 'text/plain; charset=utf-8',
           metadata: {
-            classId,
-            sessionId,
-            language: lang,
-            metadata: { firebaseStorageDownloadTokens: srtToken },
+            metadata: {
+              firebaseStorageDownloadTokens: srtToken,
+              classId,
+              sessionId,
+              language: lang,
+              isExam: isExamMetadataFlag,
+            },
           },
         });
 
@@ -1613,6 +1655,8 @@ export const executeProcessLectureSubtitles = handleProcessLectureSubtitles;
 export const processLectureSubtitles = onCall(
   {
     region: FUNCTION_REGION,
+    cors: CORS_ORIGINS,
+    enforceAppCheck: true,
     memory: '2GiB',
     timeoutSeconds: 540,
   },
@@ -1709,29 +1753,28 @@ export async function handleReconcileLectureRecordings({ classId, triggerSubtitl
 
     if (!isCandidate) continue;
 
-    // Check Cloud Storage for video file (strictly scoped to recordings/{classId}/)
-    const isScopedRec = (p) => {
+    // Check Cloud Storage for video/audio files (strictly scoped & normalized with bucketName)
+    const normalizeScopedRec = (p) => {
+      if (!p) return null;
       try {
-        assertScopedStoragePath(p, [`recordings/${classId}/`]);
-        return true;
+        return assertScopedStoragePath(p, [`recordings/${classId}/`], { bucketName: bucket.name });
       } catch {
-        return false;
+        return null;
       }
     };
     const possibleVideoPaths = [
       data.storagePath,
       `recordings/${classId}/${sessionId}/lecture.webm`,
       `recordings/${classId}/${sessionId}/lecture.mp4`,
-    ].filter((p) => Boolean(p) && isScopedRec(p));
+    ].map(normalizeScopedRec).filter(Boolean);
 
-    // Check Cloud Storage for audio file (strictly scoped to recordings/{classId}/)
     const possibleAudioPaths = [
       data.normalizedAudioStoragePath,
       `recordings/${classId}/${sessionId}/lecture_audio_normalized.mp3`,
       data.audioStoragePath,
       `recordings/${classId}/${sessionId}/lecture_audio.webm`,
       `recordings/${classId}/${sessionId}/lecture_audio.m4a`,
-    ].filter((p) => Boolean(p) && isScopedRec(p));
+    ].map(normalizeScopedRec).filter(Boolean);
 
     let videoFile = null;
     let videoPath = null;

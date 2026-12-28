@@ -141,10 +141,25 @@ async function backfillProject(projectId) {
 }
 
 async function main() {
-  const targetProject = process.argv[2] || 'it114115-2627';
-  await backfillProject(targetProject);
-  if (process.argv[3]) {
-    await backfillProject(process.argv[3]);
+  const argv = process.argv.slice(2);
+  const confirmProd = argv.includes('--confirm-production');
+  const projects = argv.filter((a) => !a.startsWith('-'));
+  if (projects.length === 0) {
+    console.error('❌ ERROR: Explicit target project ID(s) required (no prod default fallback).');
+    console.error('   Usage: node functions/scripts/backfill_class_lecture_prompts.mjs <projectId> [--confirm-production]');
+    process.exit(1);
+  }
+  for (const proj of projects) {
+    if (!/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(proj)) {
+      console.error(`🛑 Invalid projectId: ${proj}`);
+      process.exit(1);
+    }
+    const isProd = proj === 'it114115-2627' || (!proj.includes('dev') && !proj.includes('test'));
+    if (isProd && !confirmProd) {
+      console.error(`🛑 PRODUCTION SAFETY LOCK: '${proj}' is PRODUCTION. Pass --confirm-production to proceed.`);
+      process.exit(1);
+    }
+    await backfillProject(proj);
   }
 }
 

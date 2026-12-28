@@ -153,7 +153,7 @@ const PresentationView = () => {
           className="presentation-iframe"
           onLoad={() => setLoading(false)}
           allow="fullscreen; autoplay"
-          sandbox="allow-scripts allow-same-origin allow-popups allow-forms allow-presentation"
+          sandbox="allow-scripts allow-popups allow-forms allow-presentation"
         />
       </main>
     </div>

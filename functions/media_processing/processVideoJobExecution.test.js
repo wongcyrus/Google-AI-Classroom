@@ -154,7 +154,7 @@ describe('processVideoJob Cloud Function Execution', () => {
       data: () => ({ jobId: 'j1', status: 'processing' }),
       ref: { update: mockJobUpdate },
     };
-    await processVideoJob({ data: mockSnap });
+    await processVideoJob({ params: { jobId: mockSnap.data().jobId }, data: mockSnap });
     expect(mockJobUpdate).not.toHaveBeenCalled();
   });
 
@@ -195,7 +195,7 @@ describe('processVideoJob Cloud Function Execution', () => {
       return { doc: vi.fn() };
     });
 
-    await processVideoJob({ data: mockSnap });
+    await processVideoJob({ params: { jobId: mockSnap.data().jobId }, data: mockSnap });
 
     expect(mockJobUpdate).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -259,7 +259,7 @@ describe('processVideoJob Cloud Function Execution', () => {
       };
     });
 
-    await processVideoJob({ data: mockSnap });
+    await processVideoJob({ params: { jobId: mockSnap.data().jobId }, data: mockSnap });
 
     expect(mockBucketUpload).toHaveBeenCalledWith(
       expect.stringContaining('j-success-123.mp4'),
@@ -324,7 +324,7 @@ describe('processVideoJob Cloud Function Execution', () => {
 
     setFfmpegShouldFail(true);
 
-    await processVideoJob({ data: mockSnap });
+    await processVideoJob({ params: { jobId: mockSnap.data().jobId }, data: mockSnap });
 
     expect(mockJobUpdate).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -386,7 +386,7 @@ describe('processVideoJob Cloud Function Execution', () => {
       download: vi.fn().mockRejectedValue(new Error('Storage download network timeout')),
     }));
 
-    await processVideoJob({ data: mockSnap });
+    await processVideoJob({ params: { jobId: mockSnap.data().jobId }, data: mockSnap });
 
     expect(mockJobUpdate).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -477,7 +477,7 @@ describe('processVideoJob Cloud Function Execution', () => {
       };
     });
 
-    await processVideoJob({ data: mockSnap });
+    await processVideoJob({ params: { jobId: mockSnap.data().jobId }, data: mockSnap });
 
     expect(mockJobUpdate).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -576,7 +576,7 @@ describe('processVideoJob Cloud Function Execution', () => {
       };
     });
 
-    await processVideoJob({ data: mockSnap });
+    await processVideoJob({ params: { jobId: mockSnap.data().jobId }, data: mockSnap });
 
     expect(mockJobUpdate).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -643,7 +643,7 @@ describe('processVideoJob Cloud Function Execution', () => {
       };
     });
 
-    await processVideoJob({ data: mockSnap });
+    await processVideoJob({ params: { jobId: mockSnap.data().jobId }, data: mockSnap });
 
     expect(mockBucketFile).toHaveBeenCalledWith('screenshots/c1/s1/fallback.jpg');
     expect(mockJobUpdate).toHaveBeenCalledWith(expect.objectContaining({ status: 'completed' }));

@@ -22,10 +22,20 @@ async function getDocsInRange(collectionName, classId, start, end, timestampFiel
   return snap.docs;
 }
 
+function isSafeScopedPurgePath(rawPath, allowedPrefixes) {
+  if (typeof rawPath !== 'string' || !rawPath.trim()) return false;
+  const clean = rawPath.trim().replace(/^\/+/, '');
+  if (!clean || clean.includes('..') || clean.includes('\\') || clean.includes('\0') || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(clean)) {
+    return false;
+  }
+  return allowedPrefixes.some((prefix) => prefix && clean.startsWith(prefix) && clean.length > prefix.length);
+}
+
 /**
  * Helper to purge a list of documents and their corresponding physical Storage files in safe batches.
+ * Strictly validates every Storage path against allowed prefixes before calling bucket.file(...).delete().
  */
-async function purgeDocList(docs, bucket, pathExtractors) {
+async function purgeDocList(docs, bucket, pathExtractors, getAllowedPrefixes) {
   const BATCH_SIZE = 400;
   const storagePromises = [];
   let deletedCount = 0;
@@ -38,12 +48,18 @@ async function purgeDocList(docs, bucket, pathExtractors) {
   for (const docSnap of docs) {
     deletedCount++;
     const data = docSnap.data();
+    const prefixes = typeof getAllowedPrefixes === 'function' ? getAllowedPrefixes(data) : [];
     for (const extractor of pathExtractors) {
       const filePath = extractor(data);
       if (filePath) {
+        if (!isSafeScopedPurgePath(filePath, prefixes)) {
+          console.warn(`[Security] Blocked out-of-scope Storage delete during purge: ${filePath}`);
+          continue;
+        }
+        const cleanPath = filePath.trim().replace(/^\/+/, '');
         storagePromises.push(
-          bucket.file(filePath).delete({ ignoreNotFound: true }).catch((err) => {
-            console.warn(`Could not delete storage file ${filePath}:`, err);
+          bucket.file(cleanPath).delete({ ignoreNotFound: true }).catch((err) => {
+            console.warn(`Could not delete storage file ${cleanPath}:`, err);
           })
         );
       }
@@ -130,6 +146,7 @@ async function purgeOrphanedStorageFiles(bucket, prefix, start, end) {
 export const purgeClassTelemetryData = onCall({
   region: FUNCTION_REGION,
   cors: CORS_ORIGINS,
+  enforceAppCheck: true,
   memory: '512MiB',
   timeoutSeconds: 300,
 }, async (request) => {
@@ -276,9 +293,12 @@ export const purgeClassTelemetryData = onCall({
         console.warn('[purgeClassTelemetryData] Pre-purge attendance preservation warning:', safeErr);
       }
 
-      totalScreenshots = await purgeDocList(screenshotDocs, bucket, [
-        (d) => d.imagePath || d.storagePath,
-      ]);
+      totalScreenshots = await purgeDocList(
+        screenshotDocs,
+        bucket,
+        [(d) => d.imagePath || d.storagePath],
+        (d) => (d.studentUid ? [`screenshots/${classId}/${d.studentUid}/`] : [])
+      );
       const orphanShots = await purgeOrphanedStorageFiles(bucket, `screenshots/${classId}/`, start, end);
       totalScreenshots += orphanShots;
     }
@@ -286,9 +306,12 @@ export const purgeClassTelemetryData = onCall({
     // 2. Process Audio Recordings
     if (targets.audio !== false) {
       const audioDocs = await getDocsInRange('audio', classId, start, end, 'timestamp');
-      totalAudio = await purgeDocList(audioDocs, bucket, [
-        (d) => d.audioPath || d.storagePath,
-      ]);
+      totalAudio = await purgeDocList(
+        audioDocs,
+        bucket,
+        [(d) => d.audioPath || d.storagePath],
+        (d) => (d.studentUid ? [`audio/${classId}/${d.studentUid}/`] : [])
+      );
       const orphanAudio = await purgeOrphanedStorageFiles(bucket, `audio/${classId}/`, start, end);
       totalAudio += orphanAudio;
     }
@@ -296,9 +319,12 @@ export const purgeClassTelemetryData = onCall({
     // 3. Process Compiled Student Videos
     if (targets.videos === true) {
       const videoDocs = await getDocsInRange('videoJobs', classId, start, end, 'createdAt');
-      totalVideos = await purgeDocList(videoDocs, bucket, [
-        (d) => d.videoPath || d.resultVideoPath,
-      ]);
+      totalVideos = await purgeDocList(
+        videoDocs,
+        bucket,
+        [(d) => d.videoPath || d.resultVideoPath],
+        () => [`videos/${classId}/`]
+      );
       const orphanVideos = await purgeOrphanedStorageFiles(bucket, `videos/${classId}/`, start, end);
       totalVideos += orphanVideos;
     }
@@ -355,23 +381,29 @@ export const purgeClassTelemetryData = onCall({
           const allSnap = await classIrregCol.get();
           cDocs = allSnap.docs.filter((d) => {
             const raw = d.data()?.timestamp || d.data()?.createdAt;
-            if (!raw) return true;
+            if (!raw) return false; // Fail closed: never wipe undated records outside range
             const ts = raw.toDate ? raw.toDate() : new Date(raw);
             return !isNaN(ts.getTime()) && ts >= start && ts <= end;
           });
         }
-        totalIrregularities += await purgeDocList(cDocs, bucket, [
-          (d) => d.imagePath || d.screenShotUrl || d.webcamShotUrl,
-        ]);
+        totalIrregularities += await purgeDocList(
+          cDocs,
+          bucket,
+          [(d) => d.imagePath || d.screenShotUrl || d.webcamShotUrl],
+          (d) => (d.studentUid ? [`irregularities/${classId}/${d.studentUid}/`] : [`irregularities/${classId}/`])
+        );
       } catch (iErr) {
         console.warn('Error purging class irregularities:', iErr);
       }
 
       try {
         const rootIrregDocs = await getDocsInRange('irregularities', classId, start, end, 'timestamp');
-        totalIrregularities += await purgeDocList(rootIrregDocs, bucket, [
-          (d) => d.imagePath || d.screenShotUrl || d.webcamShotUrl,
-        ]);
+        totalIrregularities += await purgeDocList(
+          rootIrregDocs,
+          bucket,
+          [(d) => d.imagePath || d.screenShotUrl || d.webcamShotUrl],
+          (d) => (d.studentUid ? [`irregularities/${classId}/${d.studentUid}/`] : [`irregularities/${classId}/`])
+        );
       } catch (rErr) {
         console.warn('Error purging root irregularities:', rErr);
       }
@@ -399,7 +431,7 @@ export const purgeClassTelemetryData = onCall({
             docsToDelete = snap.docs.filter(d => {
               const data = d.data();
               const raw = data[dateField] || data.issuedAtMillis || data.timestamp || data.createdAt || data.adjustedAt || data.startTime || data.startedAt;
-              if (!raw) return true;
+              if (!raw) return false; // Fail closed: never wipe undated records outside range
               const ts = raw.toDate ? raw.toDate() : new Date(raw);
               return !isNaN(ts.getTime()) && ts >= start && ts <= end;
             });

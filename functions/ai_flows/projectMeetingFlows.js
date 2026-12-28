@@ -1007,7 +1007,15 @@ export async function handleAnalyzeProjectMeeting({
   const bucketName =
     process.env.STORAGE_BUCKET_NAME ||
     storage.app?.options?.storageBucket ||
-    `${db.projectId || 'it114115-dev-2026'}.firebasestorage.app`;
+    storage.bucket()?.name ||
+    (process.env.GCLOUD_PROJECT ? `${process.env.GCLOUD_PROJECT}.firebasestorage.app` : '');
+  if (!bucketName) {
+    throw new HttpsError('failed-precondition', 'Storage bucket could not be resolved for project meeting analysis.');
+  }
+  const meetingMediaScopePrefix =
+    groupId && meetingId
+      ? `projectMeetings/${classId}/${groupId}/${meetingId}/`
+      : `projectMeetings/${classId}/`;
 
   let totalCost = 0;
   let totalInputTokens = 0;
@@ -1029,7 +1037,7 @@ export async function handleAnalyzeProjectMeeting({
 
       const cleanStoragePath = assertScopedStoragePath(
         rawClipPath,
-        [`projectMeetings/${classId}/`],
+        [meetingMediaScopePrefix],
         { bucketName, label: 'meeting audio path' }
       );
       const gsUri = `gs://${bucketName}/${cleanStoragePath}`;
@@ -1213,7 +1221,7 @@ If a speaker states their name or is addressed by name, include their name next 
 
       let vPath;
       try {
-        vPath = assertScopedStoragePath(rawVPath, [`projectMeetings/${classId}/`], {
+        vPath = assertScopedStoragePath(rawVPath, [meetingMediaScopePrefix], {
           bucketName,
           label: 'demo video path',
         });
@@ -1423,7 +1431,7 @@ Respond strictly with valid JSON matching this exact structure:
       const rawPPath = (photo.storagePath || photo.downloadUrl || '').trim();
       if (!rawPPath) continue;
       try {
-        const pPath = assertScopedStoragePath(rawPPath, [`projectMeetings/${classId}/`], {
+        const pPath = assertScopedStoragePath(rawPPath, [meetingMediaScopePrefix], {
           bucketName,
           label: 'meeting photo path',
         });
@@ -1436,7 +1444,7 @@ Respond strictly with valid JSON matching this exact structure:
       const rawVPath = (vClip.storagePath || vClip.downloadUrl || '').trim();
       if (!rawVPath) continue;
       try {
-        const vPath = assertScopedStoragePath(rawVPath, [`projectMeetings/${classId}/`], {
+        const vPath = assertScopedStoragePath(rawVPath, [meetingMediaScopePrefix], {
           bucketName,
           label: 'demo video path',
         });
@@ -1626,7 +1634,7 @@ export const analyzeProjectMeeting = onCall(
   {
     region: FUNCTION_REGION,
     cors: CORS_ORIGINS,
-    enforceAppCheck: false,
+    enforceAppCheck: true,
     memory: '2GiB',
     timeoutSeconds: 540,
   },
@@ -1690,27 +1698,53 @@ const escapeHtml = (str = '') =>
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
 
-function sanitizePortalUrl(rawUrl, fallback = 'https://it114115-2627.web.app') {
-  if (typeof rawUrl !== 'string' || !rawUrl.trim()) return fallback;
+function resolveCurrentProjectIdForPortal() {
+  let firebaseConfigProjectId = '';
+  try {
+    if (process.env.FIREBASE_CONFIG) {
+      firebaseConfigProjectId = JSON.parse(process.env.FIREBASE_CONFIG)?.projectId || '';
+    }
+  } catch {}
+  return (
+    process.env.GCLOUD_PROJECT ||
+    process.env.GOOGLE_CLOUD_PROJECT ||
+    firebaseConfigProjectId ||
+    ''
+  ).trim();
+}
+
+function getDefaultPortalUrl() {
+  const projectId = resolveCurrentProjectIdForPortal();
+  if (projectId) return `https://${projectId}.web.app`;
+  const customDomains = (process.env.CUSTOM_DOMAINS || process.env.VITE_CUSTOM_DOMAINS || '')
+    .split(',')
+    .map((d) => d.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, ''))
+    .filter(Boolean);
+  if (customDomains.length > 0) return `https://${customDomains[0]}`;
+  return '';
+}
+
+function sanitizePortalUrl(rawUrl, fallback = getDefaultPortalUrl()) {
+  const safeFallback = typeof fallback === 'string' && fallback.startsWith('https://') ? fallback : '';
+  if (typeof rawUrl !== 'string' || !rawUrl.trim()) return safeFallback;
   try {
     const parsed = new URL(rawUrl.trim());
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return fallback;
+    // Enforce HTTPS strictly (never downgrade student supervision portal links to cleartext http://)
+    if (parsed.protocol !== 'https:') return safeFallback;
     const host = parsed.hostname.toLowerCase();
+    const projectId = resolveCurrentProjectIdForPortal();
     const customDomains = (process.env.CUSTOM_DOMAINS || process.env.VITE_CUSTOM_DOMAINS || '')
       .split(',')
       .map((d) => d.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, ''))
       .filter(Boolean);
     const allowedHosts = new Set([
-      'it114115-2627.web.app',
-      'it114115-2627.firebaseapp.com',
-      'it114115-dev-2026.web.app',
-      'it114115-dev-2026.firebaseapp.com',
+      ...(projectId ? [`${projectId}.web.app`, `${projectId}.firebaseapp.com`] : []),
       ...customDomains,
     ]);
-    if (!allowedHosts.has(host)) return fallback;
+    if (allowedHosts.size === 0 || !allowedHosts.has(host)) return safeFallback;
     return parsed.origin;
   } catch {
-    return fallback;
+    return safeFallback;
   }
 }
 
@@ -1723,7 +1757,7 @@ export function generateMeetingEmailHtml({
   student,
   attendance,
   contribution,
-  portalUrl = 'https://it114115-2627.web.app',
+  portalUrl = getDefaultPortalUrl(),
   customNote = '',
 }) {
   const safePortalUrl = sanitizePortalUrl(portalUrl);
@@ -1887,7 +1921,7 @@ export async function handleEmailProjectMeetingReport({
   meetingId,
   studentUids,
   sendToAllTeammates = true,
-  portalUrl = 'https://it114115-2627.web.app',
+  portalUrl = getDefaultPortalUrl(),
   customNote = '',
   auth,
 }) {
@@ -1943,29 +1977,21 @@ export async function handleEmailProjectMeetingReport({
     },
   });
 
-  // Resolve target members
+  // Resolve target members strictly from authoritative group roster (NEVER fall back to emailing
+  // everyone or AI-extracted attendanceRecord/studentContributions emails!)
   const members = Array.isArray(groupData?.members) ? groupData.members : [];
-  let targetMembers = members;
+  let targetMembers = [];
   if (Array.isArray(studentUids) && studentUids.length > 0) {
     targetMembers = members.filter((m) => studentUids.includes(m.uid) || studentUids.includes(m.email));
-  } else if (!sendToAllTeammates) {
-    targetMembers = [];
+  } else if (sendToAllTeammates) {
+    targetMembers = members;
   }
 
   if (targetMembers.length === 0) {
-    // Fallback: collect unique emails from attendanceRecord or studentContributions
-    const emailsMap = new Map();
-    (meetingData.attendanceRecord || []).forEach((a) => {
-      if (a.email) emailsMap.set(a.email.toLowerCase(), { email: a.email, name: a.name || a.email });
-    });
-    (meetingData.studentContributions || []).forEach((c) => {
-      if (c.email) emailsMap.set(c.email.toLowerCase(), { email: c.email, name: c.name || c.email });
-    });
-    targetMembers = Array.from(emailsMap.values());
-  }
-
-  if (targetMembers.length === 0) {
-    throw new HttpsError('failed-precondition', 'No student recipients found for this project meeting.');
+    throw new HttpsError(
+      'failed-precondition',
+      'No matching authorized group members selected for this project meeting email.'
+    );
   }
 
   const deliveredRecipients = [];
@@ -2047,6 +2073,7 @@ export const emailProjectMeetingReport = onCall(
   {
     region: FUNCTION_REGION,
     cors: CORS_ORIGINS,
+    enforceAppCheck: true,
     cpu: 1,
     memory: '512MiB',
     timeoutSeconds: 120,
@@ -2092,7 +2119,7 @@ export async function handleBatchEmailProjectMeetingReports({
   meetingIds,
   customNote = '',
   onlyAnalyzed = false,
-  portalUrl = 'https://it114115-2627.web.app',
+  portalUrl = getDefaultPortalUrl(),
   auth,
 }) {
   if (!classId || !weekNumber) {
@@ -2171,8 +2198,9 @@ export async function handleBatchEmailProjectMeetingReports({
  */
 export const batchEmailProjectMeetingReports = onCall(
   {
-    region: 'asia-east2',
+    region: FUNCTION_REGION,
     cors: CORS_ORIGINS,
+    enforceAppCheck: true,
     cpu: 1,
     memory: '1GiB',
     timeoutSeconds: 300,
@@ -2316,7 +2344,26 @@ export async function handleGetStudentProjectRecords({ classId, auth }) {
 
   matchedMeetings.sort((a, b) => (Number(b.weekNumber) || 0) - (Number(a.weekNumber) || 0));
 
-  const sanitizeMediaClips = (list) =>
+  const sanitizeMeetingDownloadUrl = (rawUrl, expectedGroupId, expectedMeetingId) => {
+    if (typeof rawUrl !== 'string' || !rawUrl.trim()) return null;
+    try {
+      const parsed = new URL(rawUrl.trim());
+      if (parsed.protocol !== 'https:') return null;
+      const host = parsed.hostname.toLowerCase();
+      if (host !== 'firebasestorage.googleapis.com' && host !== 'storage.googleapis.com') {
+        return null;
+      }
+      const prefix = expectedGroupId && expectedMeetingId
+        ? `projectMeetings/${classId}/${expectedGroupId}/${expectedMeetingId}/`
+        : `projectMeetings/${classId}/`;
+      assertScopedStoragePath(rawUrl.trim(), [prefix]);
+      return rawUrl.trim();
+    } catch {
+      return null;
+    }
+  };
+
+  const sanitizeMediaClips = (list, expectedGroupId, expectedMeetingId) =>
     Array.isArray(list)
       ? list.map((item) => ({
           id: item?.id || null,
@@ -2324,7 +2371,7 @@ export async function handleGetStudentProjectRecords({ classId, auth }) {
           photoId: item?.photoId || null,
           label: item?.label || null,
           type: item?.type || null,
-          downloadUrl: item?.downloadUrl || null,
+          downloadUrl: sanitizeMeetingDownloadUrl(item?.downloadUrl, expectedGroupId, expectedMeetingId),
         }))
       : [];
 
@@ -2381,9 +2428,9 @@ export async function handleGetStudentProjectRecords({ classId, auth }) {
       keyInsights: safeKeyInsights,
       attendanceRecord: safeAtt ? [safeAtt] : [],
       studentContributions: safeContrib ? [safeContrib] : [],
-      audioClips: sanitizeMediaClips(m.audioClips),
-      screenClips: sanitizeMediaClips(m.screenClips),
-      photos: sanitizeMediaClips(m.photos),
+      audioClips: sanitizeMediaClips(m.audioClips, m.groupId, m.id),
+      screenClips: sanitizeMediaClips(m.screenClips, m.groupId, m.id),
+      photos: sanitizeMediaClips(m.photos, m.groupId, m.id),
     };
   });
 
@@ -2410,6 +2457,7 @@ export const getStudentProjectRecords = onCall(
   {
     region: FUNCTION_REGION,
     cors: CORS_ORIGINS,
+    enforceAppCheck: true,
     memory: '256MiB',
     timeoutSeconds: 60,
   },

@@ -7,8 +7,9 @@ import { z } from 'genkit';
 import { AI_MODEL, FUNCTION_REGION } from './config.js';
 import { generateWithResilience } from './analysisFlows.js';
 import { logJob } from './jobLogger.js';
-import { calculateCost, estimateCost, extractUsageTokens } from './cost.js';
+import { calculateCost, estimateCost, extractUsageTokens, assertAllowedAiModel } from './cost.js';
 import { checkQuota } from './quotaManagement.js';
+import { assertScopedStoragePath } from './storagePathUtils.js';
 
 const db = getFirestore();
 
@@ -17,7 +18,10 @@ const db = getFirestore();
  * Uses Gemini to generate N multiple-choice questions for a given topic/lesson.
  */
 export async function generateBingoQuestionBank({ topic, count = 5, customPrompt = null, classId = null, model = null }) {
-  const targetModel = model || AI_MODEL;
+  if (!classId || typeof classId !== 'string' || !classId.trim() || classId === 'unknown_class') {
+    throw new Error('classId is required to generate a Bingo question bank.');
+  }
+  const targetModel = assertAllowedAiModel(model, AI_MODEL);
   const safeCount = Math.min(Math.max(Number(count) || 5, 1), 15);
   let prompt = customPrompt;
   if (prompt) {
@@ -32,22 +36,20 @@ Each question MUST have exactly 4 options and a correctIndex (0, 1, 2, or 3).
 Keep questions concise, practical, and unambiguous.`;
   }
 
-  if (classId) {
-    const estimatedCost = estimateCost(prompt, [], targetModel);
-    const hasQuota = await checkQuota(classId, estimatedCost);
-    if (!hasQuota) {
-      await logJob({
-        classId,
-        jobType: 'generateBingoQuestionBank',
-        status: 'blocked-by-quota',
-        promptText: prompt.slice(0, 2000),
-        mediaPaths: [],
-        cost: 0,
-        modelUsed: targetModel,
-        errorDetails: 'Class AI quota exceeded.',
-      }).catch(() => {});
-      throw new Error('Insufficient class AI quota.');
-    }
+  const estimatedCost = estimateCost(prompt, [], targetModel);
+  const hasQuota = await checkQuota(classId, estimatedCost);
+  if (!hasQuota) {
+    await logJob({
+      classId,
+      jobType: 'generateBingoQuestionBank',
+      status: 'blocked-by-quota',
+      promptText: prompt.slice(0, 2000),
+      mediaPaths: [],
+      cost: 0,
+      modelUsed: targetModel,
+      errorDetails: 'Class AI quota exceeded.',
+    }).catch(() => {});
+    throw new Error('Insufficient class AI quota.');
   }
 
   const { response, modelUsed } = await generateWithResilience({
@@ -256,7 +258,13 @@ export async function resolveBingoQuestion({
         if (sessionData?.isBroadcasting) {
           if (sessionData.frameStoragePath) {
             try {
-              const [fileBuffer] = await getStorage().bucket().file(sessionData.frameStoragePath).download();
+              const bucket = getStorage().bucket();
+              const scopedSlidePath = assertScopedStoragePath(
+                sessionData.frameStoragePath,
+                [`broadcasts/${classId}/`],
+                { bucketName: bucket.name }
+              );
+              const [fileBuffer] = await bucket.file(scopedSlidePath).download();
               if (fileBuffer && fileBuffer.length > 0) {
                 frameUrl = `data:image/jpeg;base64,${fileBuffer.toString('base64')}`;
               }
@@ -473,6 +481,30 @@ You MUST choose a completely DIFFERENT detail, spoken concept, code line, toolba
         return !isNaN(tsMs) && (Date.now() - tsMs > STALE_SCREENSHOT_THRESHOLD_MS);
       };
 
+      const loadScopedStudentScreenshotAsDataUrl = async (rawRef) => {
+        if (!rawRef || typeof rawRef !== 'string') return null;
+        if (rawRef.startsWith('data:image/')) {
+          return rawRef;
+        }
+        try {
+          const bucket = getStorage().bucket();
+          const scopedPath = assertScopedStoragePath(
+            rawRef,
+            [`screenshots/${classId}/${studentUid}/`],
+            { bucketName: bucket.name }
+          );
+          const file = bucket.file(scopedPath);
+          const [exists] = await file.exists();
+          if (!exists) return null;
+          const [fileBuffer] = await file.download();
+          if (!fileBuffer || fileBuffer.length === 0) return null;
+          return `data:image/jpeg;base64,${fileBuffer.toString('base64')}`;
+        } catch (storageErr) {
+          console.warn(`[resolveBingoQuestion] Rejected/failed student screenshot ref (${rawRef}):`, storageErr.message || storageErr);
+          return null;
+        }
+      };
+
       // 1. Check live status document first (classes/{classId}/status/{studentUid})
       const statusDoc = await db.doc(`classes/${classId}/status/${studentUid}`).get();
       const statusData = statusDoc.exists ? statusDoc.data() : null;
@@ -481,25 +513,15 @@ You MUST choose a completely DIFFERENT detail, spoken concept, code line, toolba
       const imagePath = !statusStale ? (statusData?.latestScreenPath || statusData?.latestImagePath) : null;
 
       if (imagePath) {
-        try {
-          const storage = getStorage();
-          const file = storage.bucket().file(imagePath);
-          const [exists] = await file.exists();
-          if (exists) {
-            const [fileBuffer] = await file.download();
-            screenshotUrl = `data:image/jpeg;base64,${fileBuffer.toString('base64')}`;
-          }
-        } catch (storageErr) {
-          console.warn(`[resolveBingoQuestion] Could not load storage image from ${imagePath}:`, storageErr);
-        }
+        screenshotUrl = await loadScopedStudentScreenshotAsDataUrl(imagePath);
       }
 
-      // 2. Check livePeeks / screenshots collection fallback
+      // 2. Check livePeeks / screenshots collection fallback (strictly scoped to studentUid!)
       if (!screenshotUrl) {
         const livePeekDoc = await db.doc(`classes/${classId}/livePeeks/${studentUid}`).get();
         const peekData = livePeekDoc.exists ? livePeekDoc.data() : null;
         if (peekData?.screenshotUrl && !isTimestampStale(peekData.timestamp || peekData.updatedAt)) {
-          screenshotUrl = peekData.screenshotUrl;
+          screenshotUrl = await loadScopedStudentScreenshotAsDataUrl(peekData.screenshotUrl);
         } else {
           const snap = await db.collection('screenshots')
             .where('classId', '==', classId)
@@ -510,15 +532,9 @@ You MUST choose a completely DIFFERENT detail, spoken concept, code line, toolba
           if (!snap.empty && snap.docs?.[0]) {
             const data = snap.docs[0].data();
             if (!isTimestampStale(data?.timestamp)) {
-              screenshotUrl = data?.screenshotUrl;
-              if (!screenshotUrl && data?.imagePath) {
-                try {
-                  const storage = getStorage();
-                  const [fileBuffer] = await storage.bucket().file(data.imagePath).download();
-                  screenshotUrl = `data:image/jpeg;base64,${fileBuffer.toString('base64')}`;
-                } catch (storageErr) {
-                  console.warn(`[resolveBingoQuestion] Could not load screenshot from ${data.imagePath}:`, storageErr);
-                }
+              const candidateRef = data?.imagePath || data?.screenshotUrl;
+              if (candidateRef) {
+                screenshotUrl = await loadScopedStudentScreenshotAsDataUrl(candidateRef);
               }
             }
           }
@@ -668,7 +684,13 @@ export async function generateBingoChallenge({
         };
       }
     } catch (err) {
-      console.warn(`[generateBingoChallenge] Error checking screen broadcast session:`, err);
+      console.warn(`[generateBingoChallenge] Error checking screen broadcast session (fail-closed):`, err);
+      return {
+        success: false,
+        skipped: true,
+        reason: 'screen_broadcast_check_failed',
+        message: 'Could not verify teacher screen broadcast status.',
+      };
     }
   }
 
@@ -886,17 +908,24 @@ export async function submitBingoResponse({
     }
 
     const record = bingoDoc.data();
-    if (record.studentUid && record.studentUid !== studentUid) {
-      throw new Error('Permission denied: cannot submit another student\'s Bingo challenge.');
+    // Fail closed: require explicit studentUid ownership (blocks hijacking shared lecture_passkey_qr records)
+    if (!record.studentUid || record.studentUid !== studentUid) {
+      throw new Error('Permission denied: cannot submit another student\'s or class-wide Bingo challenge.');
     }
 
     if (record.result !== 'pending') {
       return { earlyReturn: { success: true, alreadySubmitted: true, result: record.result } };
     }
 
-    const isTimeout = selectedIndex === null || selectedIndex === undefined;
-    if (record.questionSource === 'mobile_passkey' && !isTimeout) {
-      throw new Error('Mobile passkey attendance challenges must be verified using biometric passkey authentication.');
+    let isTimeout = selectedIndex === null || selectedIndex === undefined;
+    if ((record.questionSource === 'mobile_passkey' || record.questionSource === 'lecture_passkey_qr') && !isTimeout) {
+      throw new Error('Biometric passkey attendance challenges must be verified using passkey authentication.');
+    }
+
+    // Enforce server-side expiration (5s grace for network transit)
+    const nowMs = Date.now();
+    if (!isTimeout && record.expiresAtMillis && nowMs > Number(record.expiresAtMillis) + 5000) {
+      isTimeout = true;
     }
 
     const isCorrect = !isTimeout && Number(selectedIndex) === record.correctIndex;
@@ -911,9 +940,18 @@ export async function submitBingoResponse({
       ? record.options[Number(selectedIndex)] || null
       : null;
 
-    const actualLatency = responseTimeSec !== null
-      ? Math.max(0.1, Number(responseTimeSec))
-      : (isTimeout ? record.timeLimitSeconds : null);
+    // Compute latency authoritatively on server when issuedAtMillis is available (prevent speed-hack rank spoofing)
+    let actualLatency;
+    if (isTimeout) {
+      actualLatency = record.timeLimitSeconds;
+    } else if (record.issuedAtMillis && Number.isFinite(Number(record.issuedAtMillis))) {
+      const serverElapsedSec = Math.max(0.1, Math.round((nowMs - Number(record.issuedAtMillis)) / 100) / 10);
+      actualLatency = serverElapsedSec;
+    } else if (responseTimeSec !== null) {
+      actualLatency = Math.max(0.1, Number(responseTimeSec));
+    } else {
+      actualLatency = null;
+    }
 
     const issuedAtMillis = record.issuedAtMillis;
     const roundId = record.roundId || (issuedAtMillis ? `round_${issuedAtMillis}` : null);
@@ -1296,7 +1334,8 @@ export async function handleDispatchBingoRetry({ classId, studentUid, priorBingo
       return { skipped: true, reason: 'screen_not_broadcasting' };
     }
   } catch (err) {
-    console.warn(`[handleDispatchBingoRetry] Error checking screen broadcast session:`, err);
+    console.warn(`[handleDispatchBingoRetry] Error checking screen broadcast session (fail-closed):`, err);
+    return { skipped: true, reason: 'screen_broadcast_check_failed' };
   }
 
   if (!classData.students || !classData.students[studentUid]) {
@@ -1423,13 +1462,14 @@ export function isClassSessionActive(classData, now = new Date()) {
     }
   }
 
-  // Case 2: Manual / unscheduled class
+  // Case 2: Manual / unscheduled class (fail closed if captureStartedAt is missing or invalid)
   if (isCapturing) {
-    if (captureStartedAt) {
-      const startedMillis = captureStartedAt.toMillis ? captureStartedAt.toMillis() : new Date(captureStartedAt).getTime();
-      if ((now.getTime() - startedMillis) > 3 * 60 * 60 * 1000) {
-        return false;
-      }
+    if (!captureStartedAt) {
+      return false;
+    }
+    const startedMillis = captureStartedAt.toMillis ? captureStartedAt.toMillis() : new Date(captureStartedAt).getTime();
+    if (Number.isNaN(startedMillis) || (now.getTime() - startedMillis) > 3 * 60 * 60 * 1000) {
+      return false;
     }
     return true;
   }
@@ -1472,7 +1512,8 @@ export async function handleDispatchScheduledBingo({ classId, studentUid, questi
       return { skipped: true, reason: 'screen_not_broadcasting' };
     }
   } catch (err) {
-    console.warn(`[handleDispatchScheduledBingo] Error checking screen broadcast session:`, err);
+    console.warn(`[handleDispatchScheduledBingo] Error checking screen broadcast session (fail-closed):`, err);
+    return { skipped: true, reason: 'screen_broadcast_check_failed' };
   }
 
   console.log(`[handleDispatchScheduledBingo] Dispatching periodic Bingo challenge to ${studentUid} in ${classId}`);
@@ -1522,7 +1563,8 @@ export async function handleProcessBingoJob({ jobId, classId, mode = 'question_b
       return { skipped: true, reason: 'screen_not_broadcasting' };
     }
   } catch (err) {
-    console.warn(`[handleProcessBingoJob] Error checking screen broadcast session:`, err);
+    console.warn(`[handleProcessBingoJob] Error checking screen broadcast session (fail-closed):`, err);
+    return { skipped: true, reason: 'screen_broadcast_check_failed' };
   }
 
   const studentsMap = classData.students || {};

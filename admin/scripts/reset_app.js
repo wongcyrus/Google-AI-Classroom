@@ -1,9 +1,21 @@
 const admin = require('firebase-admin');
+const { resolveExplicitProjectId } = require('./_projectGuard.cjs');
+
+// Fail-closed: require explicit target project and --confirm-production for non-dev targets
+const targetProjectId = resolveExplicitProjectId({
+  allowProduction: true,
+  prodConfirmFlag: '--confirm-production',
+  usage: 'node admin/scripts/reset_app.js <projectId> [--confirm-production]',
+});
 
 // --- IMPORTANT ---
 // This script uses a service account key to access your Firebase project.
 // It assumes the key is named 'sp.json' and is located in the parent 'admin' directory.
 const serviceAccount = require('../sp.json');
+if (serviceAccount.project_id && serviceAccount.project_id !== targetProjectId) {
+  console.error(`🛑 SAFETY ABORT: sp.json project_id (${serviceAccount.project_id}) does not match explicit target (${targetProjectId}).`);
+  process.exit(1);
+}
 
 // --- SCRIPT CONFIGURATION ---
 // Add the names of all your top-level collections to be deleted here.
@@ -14,7 +26,7 @@ const COLLECTIONS_TO_DELETE = ['classes', 'screenshots', 'students', 'progress',
  */
 function initializeFirebase() {
   try {
-    const bucketName = `ai-invigilator-hkiit.firebasestorage.app`;
+    const bucketName = `${targetProjectId}.firebasestorage.app`;
     const app = admin.initializeApp({
       credential: admin.credential.cert(serviceAccount),
       storageBucket: bucketName

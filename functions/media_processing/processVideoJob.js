@@ -332,17 +332,38 @@ export const processVideoJob = onDocumentCreated({ document: 'videoJobs/{jobId}'
     console.log('No data associated with the event');
     return;
   }
-  const jobData = snap.data();
-  const { jobId, classId, studentUid, studentEmail, startTime, endTime } = jobData;
-  const isTaskSubmission = Boolean(jobData.isTaskSubmission);
-  const taskId = jobData.taskId || null;
-  const attemptNumber = jobData.attemptNumber || 1;
-  const jobRef = snap.ref;
-
+  const jobData = snap.data() || {};
+  // Always use authoritative Firestore document ID (never client-controlled jobData.jobId)
+  const jobId = event.params?.jobId || snap.id;
   if (jobData.status !== 'pending') {
     console.log(`Job ${jobId} was triggered but is not in 'pending' state (current state: '${jobData.status}'). Aborting execution.`);
     return;
   }
+
+  const { classId, studentUid, studentEmail, startTime, endTime } = jobData;
+  const isTaskSubmission = Boolean(jobData.isTaskSubmission);
+  const rawTaskId = jobData.taskId ? String(jobData.taskId).trim() : null;
+  const parsedAttemptNum = Number(jobData.attemptNumber ?? 1);
+  const jobRef = snap.ref;
+
+  const SAFE_ID_REGEX = /^[A-Za-z0-9_-]{1,128}$/;
+  if (!jobId || !SAFE_ID_REGEX.test(jobId) || !classId || !SAFE_ID_REGEX.test(String(classId)) || !studentUid || !SAFE_ID_REGEX.test(String(studentUid))) {
+    console.error(`[processVideoJob] Rejected invalid identifiers: jobId=${jobId}, classId=${classId}, studentUid=${studentUid}`);
+    await jobRef.update({ status: 'failed', finishedAt: new Date(), error: 'Invalid job, class, or student identifier.' }).catch(() => {});
+    return;
+  }
+  if (isTaskSubmission) {
+    if (!rawTaskId || !SAFE_ID_REGEX.test(rawTaskId)) {
+      await jobRef.update({ status: 'failed', finishedAt: new Date(), error: 'Valid taskId is required for task submission video jobs.' }).catch(() => {});
+      return;
+    }
+    if (!Number.isInteger(parsedAttemptNum) || parsedAttemptNum < 1 || parsedAttemptNum > 100) {
+      await jobRef.update({ status: 'failed', finishedAt: new Date(), error: 'Invalid attemptNumber for task submission video job.' }).catch(() => {});
+      return;
+    }
+  }
+  const taskId = rawTaskId;
+  const attemptNumber = Number.isInteger(parsedAttemptNum) && parsedAttemptNum >= 1 ? parsedAttemptNum : 1;
 
   console.log(`Processing video job: ${jobId}`);
 
@@ -419,17 +440,36 @@ export const processVideoJob = onDocumentCreated({ document: 'videoJobs/{jobId}'
       return;
     }
 
+    const expectedScreenshotPrefix = `screenshots/${classId}/${studentUid}/`;
+    const isScopedScreenshotPath = (rawPath) => {
+      if (typeof rawPath !== 'string') return false;
+      const clean = rawPath.trim().replace(/^\/+/, '');
+      if (!clean || clean.includes('..') || clean.includes('\\') || clean.includes('\0') || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(clean)) {
+        return false;
+      }
+      return clean.startsWith(expectedScreenshotPrefix);
+    };
+
     const seenImagePaths = new Set();
     const screenshots = querySnapshot.docs
       .map(doc => doc.data())
       .filter(s => {
-        const imgPath = s?.imagePath || s?.storagePath;
-        if (!imgPath) return false;
+        const rawImgPath = s?.imagePath || s?.storagePath;
+        if (!rawImgPath) return false;
+        if (!isScopedScreenshotPath(rawImgPath)) {
+          console.warn(`[processVideoJob] Blocked out-of-scope screenshot path: ${rawImgPath}`);
+          return false;
+        }
+        const imgPath = rawImgPath.trim().replace(/^\/+/, '');
         if (seenImagePaths.has(imgPath)) return false;
         seenImagePaths.add(imgPath);
         return true;
       });
-    tempDir = path.join(os.tmpdir(), jobId);
+    const resolvedTmpRoot = path.resolve(os.tmpdir());
+    tempDir = path.resolve(resolvedTmpRoot, `vjob_${jobId}`);
+    if (!tempDir.startsWith(resolvedTmpRoot + path.sep)) {
+      throw new Error('Invalid temporary directory path.');
+    }
     fs.mkdirSync(tempDir, { recursive: true });
 
     console.log(`Downloading and processing ${screenshots.length} images to ${tempDir}`);
@@ -447,7 +487,8 @@ export const processVideoJob = onDocumentCreated({ document: 'videoJobs/{jobId}'
         const overallIndex = i + indexInBatch;
         const fileName = `image-${overallIndex.toString().padStart(5, '0')}.jpg`;
         const filePath = path.join(tempDir, fileName);
-        const imgPath = screenshot.imagePath || screenshot.storagePath;
+        const rawImgPath = screenshot.imagePath || screenshot.storagePath;
+        const imgPath = rawImgPath.trim().replace(/^\/+/, '');
         try {
           await bucket.file(imgPath).download({ destination: filePath });
         } catch (dlErr) {

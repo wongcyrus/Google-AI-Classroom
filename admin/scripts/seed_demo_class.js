@@ -1,8 +1,12 @@
 import { initializeApp } from 'firebase-admin/app';
 import { getFirestore, FieldValue } from 'firebase-admin/firestore';
 import { getAuth } from 'firebase-admin/auth';
+import { resolveExplicitProjectId } from './_projectGuard.mjs';
 
-const projectId = process.env.GCLOUD_PROJECT || process.env.GOOGLE_CLOUD_PROJECT || 'it114115-dev-2026';
+const projectId = resolveExplicitProjectId({
+  allowProduction: false,
+  usage: 'node admin/scripts/seed_demo_class.js <dev-project-id>',
+});
 
 initializeApp({ projectId });
 const db = getFirestore();

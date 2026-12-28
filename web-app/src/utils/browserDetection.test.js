@@ -169,21 +169,21 @@ describe('browserDetection Utility', () => {
       expect(isMobileDevice(classicIpadUA, 1024)).toBe(true);
     });
 
-    it('detects narrow viewports (<= 768px) as mobile even on generic user agent', () => {
+    it('does not misclassify narrow desktop windows as mobile devices (prevents Chrome enforcement bypass)', () => {
       const desktopUA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36';
 
-      expect(isMobileDevice(desktopUA, 414)).toBe(true);
-      expect(isMobileDevice(desktopUA, 768)).toBe(true);
+      expect(isMobileDevice(desktopUA, 414)).toBe(false);
+      expect(isMobileDevice(desktopUA, 768)).toBe(false);
       expect(isMobileDevice(desktopUA, 1024)).toBe(false);
     });
 
-    it('detects rotated landscape phones (e.g. 844x390, 852x393) as mobile', () => {
+    it('detects rotated landscape phones by mobile UA while rejecting narrow desktop windows', () => {
       const desktopUA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36';
+      const iPhoneUA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1';
 
-      // iPhone in landscape (width > 768px, but height <= 550px)
-      expect(isMobileDevice(desktopUA, 844, 390)).toBe(true);
-      expect(isMobileDevice(desktopUA, 852, 393)).toBe(true);
-      expect(isMobileDevice(desktopUA, 932, 430)).toBe(true);
+      expect(isMobileDevice(iPhoneUA, 844, 390)).toBe(true);
+      expect(isMobileDevice(iPhoneUA, 852, 393)).toBe(true);
+      expect(isMobileDevice(desktopUA, 844, 390)).toBe(false);
 
       // Desktop 1080p should not be mobile
       expect(isMobileDevice(desktopUA, 1920, 1080)).toBe(false);
@@ -274,18 +274,24 @@ describe('browserDetection Utility', () => {
   });
 
   describe('getAndroidChromeIntentUrl', () => {
-    it('constructs correct Android Chrome Intent URI from URL string', () => {
-      const url = 'https://it114115-2627.web.app/pair-phone?token=test-token-123';
-      const intentUrl = getAndroidChromeIntentUrl(url);
+    it('constructs correct same-origin Android Chrome Intent URI and rejects cross-origin URLs', () => {
+      const sameOriginUrl = `${window.location.origin}/pair-phone?token=test-token-123`;
+      const intentUrl = getAndroidChromeIntentUrl(sameOriginUrl);
+      const expectedHost = window.location.host;
+      const expectedScheme = window.location.protocol.replace(':', '');
 
-      expect(intentUrl).toBe('intent://it114115-2627.web.app/pair-phone?token=test-token-123#Intent;scheme=https;package=com.android.chrome;end');
+      expect(intentUrl).toBe(`intent://${expectedHost}/pair-phone?token=test-token-123#Intent;scheme=${expectedScheme};package=com.android.chrome;end`);
+      // Cross-origin URL must be rejected (returns '')
+      expect(getAndroidChromeIntentUrl('https://evil.example.com/pair-phone?token=x')).toBe('');
     });
 
-    it('preserves hash fragments and multiple query parameters', () => {
-      const url = 'https://it114115-2627.web.app/mobile-login?session=sess-123&token=tok-456#ready';
+    it('strips hash fragments and encodes semicolons to prevent Android Intent parameter injection', () => {
+      const url = `${window.location.origin}/mobile-login?session=sess-123&token=tok;S.browser_fallback_url=https://evil.com#Intent;evil`;
       const intentUrl = getAndroidChromeIntentUrl(url);
+      const expectedHost = window.location.host;
+      const expectedScheme = window.location.protocol.replace(':', '');
 
-      expect(intentUrl).toBe('intent://it114115-2627.web.app/mobile-login?session=sess-123&token=tok-456#ready#Intent;scheme=https;package=com.android.chrome;end');
+      expect(intentUrl).toBe(`intent://${expectedHost}/mobile-login?session=sess-123&token=tok%3BS.browser_fallback_url=https://evil.com#Intent;scheme=${expectedScheme};package=com.android.chrome;end`);
     });
   });
 

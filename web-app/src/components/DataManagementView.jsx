@@ -8,6 +8,7 @@ import { httpsCallable } from 'firebase/functions';
 import usePaginatedQuery from '../hooks/useCollectionQuery';
 import useCloudPricing from '../hooks/useCloudPricing';
 import { formatBytes, formatStorageCost } from '../utils/formatters';
+import { openSafeExternalUrl, TRUSTED_MEDIA_HOSTS } from '../utils/safeUrl';
 
 const toLocalISOString = (date) => {
   if (!date) return '';
@@ -233,7 +234,7 @@ const DataManagementView = ({
     try {
       const zipRef = ref(storage, zipPath);
       const downloadUrl = await getDownloadURL(zipRef);
-      window.open(downloadUrl, '_blank');
+      openSafeExternalUrl(downloadUrl, { allowedHosts: TRUSTED_MEDIA_HOSTS });
     } catch (error) {
       console.error("Error getting download URL: ", error);
       alert(`Failed to get download link: ${error.message}`);

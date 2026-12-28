@@ -1,6 +1,6 @@
 import './firebase.js';
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
-import { getStorage, getDownloadURL } from 'firebase-admin/storage';
+import { getStorage } from 'firebase-admin/storage';
 import { getFirestore } from 'firebase-admin/firestore';
 import { FUNCTION_REGION, CORS_ORIGINS } from './config.js';
 import { parsePeriodDateMs } from './examPeriodUtils.js';
@@ -62,24 +62,32 @@ export function evaluateStudentRecordingsAccess({
     };
   }
 
-  if (policy === 'disabled') {
-    return {
-      allowed: false,
-      reason: 'Screen recording playback has been disabled by the instructor for this class.',
-    };
+  if (policy === 'always_enabled') {
+    return { allowed: true };
   }
 
-  if (policy === 'delayed_release' && releaseDate) {
+  if (policy === 'delayed_release') {
+    if (!releaseDate) {
+      return {
+        allowed: false,
+        reason: 'Screen recordings for this class are locked pending a valid release date.',
+      };
+    }
     const releaseTime = new Date(releaseDate).getTime();
-    if (!isNaN(releaseTime) && Date.now() < releaseTime) {
+    if (isNaN(releaseTime) || Date.now() < releaseTime) {
       return {
         allowed: false,
         reason: `Screen recordings for this class are locked until ${releaseDate}.`,
       };
     }
+    return { allowed: true };
   }
 
-  return { allowed: true };
+  // Fail closed for 'disabled' or any unrecognized policy
+  return {
+    allowed: false,
+    reason: 'Screen recording playback has been disabled by the instructor for this class.',
+  };
 }
 
 export async function executeGetStudentVideoPlaybackUrl(request, { db = getFirestore(), storage = getStorage() } = {}) {
@@ -106,36 +114,35 @@ export async function executeGetStudentVideoPlaybackUrl(request, { db = getFires
   let isTeacher = isAdmin;
   const hasTeacherRole = isAdmin || request.auth.token?.role === 'teacher';
 
-  let classData = null;
-  if (jobData.classId) {
-    try {
-      const classDoc = await db.collection('classes').doc(jobData.classId).get();
-      if (classDoc.exists) {
-        classData = classDoc.data() || {};
-        if (!isTeacher && hasTeacherRole) {
-          const callerUid = request.auth.uid;
-          const callerEmail = (request.auth.token?.email || '').trim().toLowerCase();
-          const matchesUid = Boolean(
-            callerUid && (
-              classData.ownerUid === callerUid ||
-              classData.teacherUid === callerUid ||
-              classData.createdBy === callerUid ||
-              (classData.teachers && typeof classData.teachers === 'object' && Boolean(classData.teachers[callerUid]))
-            )
-          );
-          const matchesEmail = Boolean(
-            callerEmail && (
-              (classData.teacherEmail && String(classData.teacherEmail).trim().toLowerCase() === callerEmail) ||
-              (Array.isArray(classData.teacherEmails) && classData.teacherEmails.some((e) => typeof e === 'string' && e.trim().toLowerCase() === callerEmail))
-            )
-          );
-          if (matchesUid || matchesEmail) {
-            isTeacher = true;
-          }
-        }
-      }
-    } catch (e) {
-      console.warn('Error checking class teacher authorization:', e);
+  if (!jobData.classId || typeof jobData.classId !== 'string') {
+    throw new HttpsError('failed-precondition', 'Video job is missing a valid classId.');
+  }
+
+  const classDoc = await db.collection('classes').doc(jobData.classId).get();
+  if (!classDoc.exists) {
+    throw new HttpsError('not-found', 'Associated class was not found.');
+  }
+  const classData = classDoc.data() || {};
+
+  if (!isTeacher && hasTeacherRole) {
+    const callerUid = request.auth.uid;
+    const callerEmail = (request.auth.token?.email || '').trim().toLowerCase();
+    const matchesUid = Boolean(
+      callerUid && (
+        classData.ownerUid === callerUid ||
+        classData.teacherUid === callerUid ||
+        classData.createdBy === callerUid ||
+        (classData.teachers && typeof classData.teachers === 'object' && Boolean(classData.teachers[callerUid]))
+      )
+    );
+    const matchesEmail = Boolean(
+      callerEmail && (
+        (classData.teacherEmail && String(classData.teacherEmail).trim().toLowerCase() === callerEmail) ||
+        (Array.isArray(classData.teacherEmails) && classData.teacherEmails.some((e) => typeof e === 'string' && e.trim().toLowerCase() === callerEmail))
+      )
+    );
+    if (matchesUid || matchesEmail) {
+      isTeacher = true;
     }
   }
 
@@ -143,8 +150,8 @@ export async function executeGetStudentVideoPlaybackUrl(request, { db = getFires
     throw new HttpsError('permission-denied', 'You do not have permission to view this video.');
   }
 
-  // If calling as a student, enforce class-level screen recording access policy & exam periods
-  if (!isTeacher && classData) {
+  // If calling as a student, ALWAYS enforce class-level screen recording access policy & exam periods
+  if (!isTeacher) {
     const accessCheck = evaluateStudentRecordingsAccess({
       examPeriods: classData.examPeriods || [],
       policy: classData.studentRecordingsPolicy || 'disabled',
@@ -158,8 +165,29 @@ export async function executeGetStudentVideoPlaybackUrl(request, { db = getFires
     }
   }
 
-  if (!jobData.videoPath) {
+  if (!jobData.videoPath || typeof jobData.videoPath !== 'string') {
     throw new HttpsError('failed-precondition', 'Video path not available for this job.');
+  }
+
+  // Strictly scope videoPath to this class (and for task submissions, to this student's folder)
+  const cleanVideoPath = jobData.videoPath.trim().replace(/^\/+/, '');
+  if (
+    !cleanVideoPath ||
+    cleanVideoPath.includes('..') ||
+    cleanVideoPath.includes('\\') ||
+    cleanVideoPath.includes('\0') ||
+    /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(cleanVideoPath)
+  ) {
+    throw new HttpsError('permission-denied', 'Invalid video storage path.');
+  }
+  const allowedPrefixes = [`videos/${jobData.classId}/`];
+  if (jobData.isTaskSubmission && jobData.taskId && jobData.studentUid) {
+    allowedPrefixes.push(`classes/${jobData.classId}/tasks/${jobData.taskId}/submissions/${jobData.studentUid}/`);
+  } else if (isTeacher) {
+    allowedPrefixes.push(`classes/${jobData.classId}/tasks/`);
+  }
+  if (!allowedPrefixes.some((prefix) => cleanVideoPath.startsWith(prefix))) {
+    throw new HttpsError('permission-denied', 'Video path is outside the authorized class/student scope.');
   }
 
   const configuredBucket = process.env.STORAGE_BUCKET || process.env.FIREBASE_STORAGE_BUCKET || (process.env.GCLOUD_PROJECT ? `${process.env.GCLOUD_PROJECT}.firebasestorage.app` : undefined);
@@ -169,13 +197,25 @@ export async function executeGetStudentVideoPlaybackUrl(request, { db = getFires
   } catch {
     bucket = storage.bucket();
   }
-  const file = bucket.file(jobData.videoPath);
+  const file = bucket.file(cleanVideoPath);
   const [exists] = await file.exists();
   if (!exists) {
     throw new HttpsError('not-found', 'Video file not found in storage.');
   }
 
-  // Generate signed URL valid for 2 hours, fallback to getDownloadURL if signBlob is unavailable
+  // Defense-in-depth for students: verify GCS object metadata is not stamped as exam and belongs to caller
+  if (!isTeacher && typeof file.getMetadata === 'function') {
+    const [meta] = await file.getMetadata();
+    const customMeta = meta?.metadata || {};
+    if (customMeta.isExam === 'true') {
+      throw new HttpsError('permission-denied', 'Exam recordings are confidential and cannot be accessed by students.');
+    }
+    if (customMeta.studentUid && customMeta.studentUid !== request.auth.uid) {
+      throw new HttpsError('permission-denied', 'You do not have permission to view another student\'s video.');
+    }
+  }
+
+  // Generate time-limited V4 signed URL only (fail closed — never fall back to permanent getDownloadURL)
   let url = null;
   try {
     const [signedUrl] = await file.getSignedUrl({
@@ -185,16 +225,17 @@ export async function executeGetStudentVideoPlaybackUrl(request, { db = getFires
     });
     url = signedUrl;
   } catch (signErr) {
-    console.warn('file.getSignedUrl failed, falling back to getDownloadURL:', signErr.message);
-    url = await getDownloadURL(file);
+    console.error('file.getSignedUrl failed (fail-closed, no permanent download URL fallback):', signErr.message);
+    throw new HttpsError('internal', 'Could not generate a time-limited playback URL.');
   }
 
-  return { url, videoPath: jobData.videoPath, duration: jobData.duration, size: jobData.size };
+  return { url, videoPath: cleanVideoPath, duration: jobData.duration, size: jobData.size };
 }
 
 export const getStudentVideoPlaybackUrl = onCall({
   region: FUNCTION_REGION,
   cors: CORS_ORIGINS,
+  enforceAppCheck: true,
   memory: '256MiB',
   timeoutSeconds: 60,
 }, async (request) => executeGetStudentVideoPlaybackUrl(request));

@@ -34,6 +34,9 @@ export const isInternalPropertyKey = (key) => {
         return true;
     }
     const exactInternalKeys = new Set([
+        '__proto__',
+        'constructor',
+        'prototype',
         'strikenumber',
         'bingostats',
         'bingoquestionbank',
@@ -53,15 +56,21 @@ export const isInternalPropertyKey = (key) => {
         'email',
         'studentemail',
     ]);
+    if (lower.includes('.') || lower.startsWith('__')) {
+        return true;
+    }
     return exactInternalKeys.has(lower);
 };
 
 function isTeacherAuthorizedInClass(classData, requesterUid, requesterRecord = null) {
-    if (!requesterUid || !classData || typeof classData !== 'object') {
-        return requesterRecord?.customClaims?.role === 'admin';
+    if (!requesterUid || !requesterRecord || requesterRecord.disabled || !classData || typeof classData !== 'object') {
+        return false;
     }
-    if (requesterRecord?.customClaims?.role === 'admin') {
-        return true;
+    if (requesterRecord.customClaims?.role === 'admin') {
+        return requesterRecord.emailVerified !== false;
+    }
+    if (requesterRecord.customClaims?.role !== 'teacher' || requesterRecord.emailVerified !== true) {
+        return false;
     }
     if (
         classData.ownerUid === requesterUid ||
@@ -71,7 +80,7 @@ function isTeacherAuthorizedInClass(classData, requesterUid, requesterRecord = n
     ) {
         return true;
     }
-    const requesterEmail = (requesterRecord?.email || '').trim().toLowerCase();
+    const requesterEmail = (requesterRecord.email || '').trim().toLowerCase();
     if (requesterEmail) {
         if (classData.teacherEmail && String(classData.teacherEmail).trim().toLowerCase() === requesterEmail) {
             return true;
@@ -116,20 +125,12 @@ export const handleProcessPropertyUpload = async (event, customDeps = {}) => {
         }
         const classData = (typeof classDoc.data === 'function' ? classDoc.data() : classDoc.data) || {};
 
-        // Fast path checks UID directly against classData; fallback fetches Auth user for admin/email check
-        let isAuthorized = isTeacherAuthorizedInClass(classData, requesterUid, null);
-        if (!isAuthorized) {
-            let requesterRecord = null;
-            try {
-                requesterRecord = await currentAuth.getUser(requesterUid);
-            } catch (authLookupErr) {
-                currentLogger.warn(`[${jobId}] Failed to inspect requester user ${requesterUid}:`, authLookupErr);
-            }
-            isAuthorized = isTeacherAuthorizedInClass(classData, requesterUid, requesterRecord);
-        }
+        // Always verify requester via Firebase Auth (never skip disabled/role/emailVerified checks!)
+        const requesterRecord = await currentAuth.getUser(requesterUid);
+        const isAuthorized = isTeacherAuthorizedInClass(classData, requesterUid, requesterRecord);
 
         if (!isAuthorized) {
-            throw new Error(`Unauthorized: user ${requesterUid} is not a teacher assigned to class ${classId}.`);
+            throw new Error(`Unauthorized: user ${requesterUid} is not an active verified teacher assigned to class ${classId}.`);
         }
 
         // 1. Parse CSV
@@ -139,6 +140,9 @@ export const handleProcessPropertyUpload = async (event, customDeps = {}) => {
 
         if (!rows || rows.length === 0) {
             throw new Error('CSV is empty or could not be parsed.');
+        }
+        if (rows.length > 2000) {
+            throw new Error('CSV exceeds maximum permitted row count (2000).');
         }
 
         const rawFields = parsed.meta.fields || [];
@@ -155,16 +159,19 @@ export const handleProcessPropertyUpload = async (event, customDeps = {}) => {
             throw new Error('CSV must include a "StudentEmail" header.');
         }
 
-        // Custom property keys present in this upload file
+        // Custom property keys present in this upload file (bounded to 50 columns)
         const uploadedPropertyKeys = fields.filter(
             f => f.toLowerCase().replace(/[\s_]/g, '') !== 'studentemail' &&
                  f.toLowerCase().replace(/[\s_]/g, '') !== 'email' &&
                  !isInternalPropertyKey(f)
         );
+        if (uploadedPropertyKeys.length > 50) {
+            throw new Error('CSV exceeds maximum permitted custom property columns (50).');
+        }
 
         currentLogger.info(`[${jobId}] Uploaded property headers detected: ${JSON.stringify(uploadedPropertyKeys)}`);
 
-        // 2. Resolve student emails to UIDs
+        // 2. Resolve student emails strictly against enrolled class roster (prevent cross-school Auth enumeration!)
         const emails = rows.map(r => {
             const val = r[emailField] ?? r.StudentEmail;
             return typeof val === 'string' ? val.trim().toLowerCase() : '';
@@ -177,7 +184,7 @@ export const handleProcessPropertyUpload = async (event, customDeps = {}) => {
 
         const emailToUid = {};
 
-        // 2a. Pre-populate from already-fetched class document students map
+        // 2a. Pre-populate strictly from class document students map
         const studentsMap = classData.students || {};
         for (const [uid, studentEmail] of Object.entries(studentsMap)) {
             if (studentEmail && typeof studentEmail === 'string') {
@@ -185,11 +192,16 @@ export const handleProcessPropertyUpload = async (event, customDeps = {}) => {
             }
         }
 
-        // 2b. For any emails not yet resolved from classDoc, query Firebase Auth
-        const missingEmails = Array.from(new Set(emails.filter(e => !emailToUid[e])));
-        const CHUNK_SIZE = 100; // Max for auth.getUsers
-        for (let i = 0; i < missingEmails.length; i += CHUNK_SIZE) {
-            const emailChunk = missingEmails.slice(i, i + CHUNK_SIZE);
+        // 2b. Only resolve enrolled studentEmails (never arbitrary external emails via auth.getUsers!)
+        const enrolledEmailsSet = new Set(
+            (Array.isArray(classData.studentEmails) ? classData.studentEmails : [])
+                .map((e) => (typeof e === 'string' ? e.trim().toLowerCase() : ''))
+                .filter(Boolean)
+        );
+        const missingEnrolledEmails = Array.from(new Set(emails.filter(e => !emailToUid[e] && enrolledEmailsSet.has(e))));
+        const CHUNK_SIZE = 100;
+        for (let i = 0; i < missingEnrolledEmails.length; i += CHUNK_SIZE) {
+            const emailChunk = missingEnrolledEmails.slice(i, i + CHUNK_SIZE);
             try {
                 const userRecords = await currentAuth.getUsers(emailChunk.map(email => ({ email })));
                 userRecords.users.forEach(user => {
@@ -198,7 +210,7 @@ export const handleProcessPropertyUpload = async (event, customDeps = {}) => {
                     }
                 });
             } catch (authErr) {
-                currentLogger.warn(`[${jobId}] Error fetching users from auth chunk:`, authErr);
+                currentLogger.warn(`[${jobId}] Error fetching enrolled users from auth chunk:`, authErr);
             }
         }
 

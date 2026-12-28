@@ -191,10 +191,10 @@ describe('extractRetroactiveTaskSubmissions', () => {
       const auth = { uid: 't1', token: { role: 'teacher' } };
       await expect(
         executeExtractRetroactiveTaskSubmissions({ classId: null, taskId: 't1', auth })
-      ).rejects.toThrow(/Missing required parameters/);
+      ).rejects.toThrow(/Missing or invalid required parameters/);
       await expect(
         executeExtractRetroactiveTaskSubmissions({ classId: 'c1', taskId: null, auth })
-      ).rejects.toThrow(/Missing required parameters/);
+      ).rejects.toThrow(/Missing or invalid required parameters/);
     });
 
     it('rejects students (including institution domain) and unrelated teachers not assigned to the class', async () => {

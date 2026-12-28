@@ -13,8 +13,6 @@ import {
 } from '../utils/googleDriveService';
 import { resolveVideoLessonName } from '../utils/lessonUtils';
 
-const STORAGE_KEY_TOKEN = 'classroom_gdrive_access_token';
-const STORAGE_KEY_USER = 'classroom_gdrive_user';
 const STORAGE_KEY_BASE_FOLDER = 'classroom_gdrive_base_folder';
 
 export function useGoogleDrive() {
@@ -24,26 +22,9 @@ export function useGoogleDrive() {
 
   const isConfigured = Boolean(clientId && clientId.trim());
 
-  const [accessToken, setAccessToken] = useState(() => {
-    if (typeof window !== 'undefined') {
-      return sessionStorage.getItem(STORAGE_KEY_TOKEN) || null;
-    }
-    return null;
-  });
-
-  const [connectedUser, setConnectedUser] = useState(() => {
-    if (typeof window !== 'undefined') {
-      const savedUser = sessionStorage.getItem(STORAGE_KEY_USER);
-      if (savedUser) {
-        try {
-          return JSON.parse(savedUser);
-        } catch {
-          return null;
-        }
-      }
-    }
-    return null;
-  });
+  // Keep Google Drive OAuth bearer tokens strictly in memory (never persist in sessionStorage/localStorage)
+  const [accessToken, setAccessToken] = useState(null);
+  const [connectedUser, setConnectedUser] = useState(null);
 
   const [baseFolderName, setBaseFolderNameState] = useState(() => {
     if (typeof window !== 'undefined') {
@@ -84,9 +65,6 @@ export function useGoogleDrive() {
       const tokenResponse = await requestGoogleDriveToken({ clientId: targetClientId });
       const token = tokenResponse.access_token;
       setAccessToken(token);
-      if (typeof window !== 'undefined') {
-        sessionStorage.setItem(STORAGE_KEY_TOKEN, token);
-      }
 
       // Fetch user profile info
       let userProfile = { email: 'Google Account', name: 'Google User', picture: '' };
@@ -102,16 +80,13 @@ export function useGoogleDrive() {
       }
 
       setConnectedUser(userProfile);
-      if (typeof window !== 'undefined') {
-        sessionStorage.setItem(STORAGE_KEY_USER, JSON.stringify(userProfile));
-      }
 
       setSuccessMessage(`Connected to Google Drive as ${userProfile.email}`);
       return true;
     } catch (err) {
       const rawMsg = err?.message || 'Failed to authenticate with Google Drive.';
       if (rawMsg.includes('access_denied') || rawMsg.includes('verification process') || rawMsg.includes('403')) {
-        setError('Google OAuth Error 403: Access Denied. Your app in Google Cloud Console is in "Testing" mode. Go to Google Cloud Console > APIs & Services > OAuth consent screen > "Test users" and add your email (cy.gdoc@gmail.com), or click "Publish App".');
+        setError('Google OAuth Error 403: Access Denied. If your OAuth app in Google Cloud Console is in "Testing" mode, add your instructor Google account under APIs & Services > OAuth consent screen > "Test users", or publish the OAuth app.');
       } else {
         setError(rawMsg);
       }
@@ -126,10 +101,6 @@ export function useGoogleDrive() {
     setConnectedUser(null);
     setError(null);
     setSuccessMessage(null);
-    if (typeof window !== 'undefined') {
-      sessionStorage.removeItem(STORAGE_KEY_TOKEN);
-      sessionStorage.removeItem(STORAGE_KEY_USER);
-    }
   }, []);
 
   const uploadRecording = useCallback(async ({
@@ -138,6 +109,7 @@ export function useGoogleDrive() {
     className = '',
     lessonName = '',
     baseFolder = null,
+    makePublic = false,
   }) => {
     if (!isConnected || !accessToken) {
       setError('Please connect your Google Drive first.');
@@ -187,13 +159,22 @@ export function useGoogleDrive() {
         console.warn('[useGoogleDrive] Folder hierarchy error (uploading to root fallback):', fErr);
       }
 
-      // Step 4: Upload to Google Drive via resumable upload
+      // Only allow public sharing for explicitly opted-in, non-exam shared teacher lectures
+      const allowPublicSharing = Boolean(
+        makePublic === true &&
+        recording?.isExam !== true &&
+        recording?.isExamPeriod !== true &&
+        recording?.isSharedWithStudents === true
+      );
+
+      // Step 4: Upload to Google Drive via resumable upload (private by default)
       const result = await uploadVideoToGoogleDrive({
         accessToken,
         fileBlob: videoBlob,
         fileName,
         description,
         folderId: targetFolderId,
+        makePublic: allowPublicSharing,
         onProgress: (percent) => setUploadProgress(percent),
       });
 
@@ -218,6 +199,7 @@ export function useGoogleDrive() {
                 fileName: vttFileName,
                 mimeType: 'text/vtt',
                 folderId: targetFolderId,
+                makePublic: allowPublicSharing,
               });
               driveSubtitleFiles[lang] = {
                 fileId: uploadedVtt.fileId,
@@ -248,6 +230,7 @@ export function useGoogleDrive() {
                 fileName: srtFileName,
                 mimeType: 'text/plain',
                 folderId: targetFolderId,
+                makePublic: allowPublicSharing,
               });
               driveSrtFiles[lang] = {
                 fileId: uploadedSrt.fileId,
@@ -305,6 +288,7 @@ export function useGoogleDrive() {
     className = '',
     lessonName = '',
     baseFolder = null,
+    makePublic = false,
   }) => {
     if (!isConnected || !accessToken) {
       setError('Please connect your Google Drive first.');
@@ -315,6 +299,13 @@ export function useGoogleDrive() {
       setError('Recording does not have caption files available to upload.');
       return null;
     }
+
+    const allowPublicSharing = Boolean(
+      makePublic === true &&
+      recording?.isExam !== true &&
+      recording?.isExamPeriod !== true &&
+      recording?.isSharedWithStudents === true
+    );
 
     setIsUploading(true);
     setError(null);
@@ -386,6 +377,7 @@ export function useGoogleDrive() {
                 fileName: vttFileName,
                 mimeType: 'text/vtt',
                 folderId: targetFolderId,
+                makePublic: allowPublicSharing,
               });
               driveSubtitleFiles[lang] = {
                 fileId: uploadedVtt.fileId,
@@ -416,6 +408,7 @@ export function useGoogleDrive() {
                 fileName: srtFileName,
                 mimeType: 'text/plain',
                 folderId: targetFolderId,
+                makePublic: allowPublicSharing,
               });
               driveSrtFiles[lang] = {
                 fileId: uploadedSrt.fileId,
@@ -573,13 +566,14 @@ export function useGoogleDrive() {
           : new Date().toISOString().slice(0, 10);
         const fileName = `${safeEmail}_${dateStr}_${video.id || i}.webm`;
 
-        // Step 5: Upload to Google Drive with progress
+        // Step 5: Upload to Google Drive with progress (STRICTLY PRIVATE — never public for student screencasts/exams)
         const result = await uploadVideoToGoogleDrive({
           accessToken,
           fileBlob: blob,
           fileName,
           description: `Student Screencast for Class ${cleanClassName}\nStudent: ${studentEmail}\nLesson: ${lessonName}\nJob ID: ${video.id || 'N/A'}`,
           folderId: targetFolderId,
+          makePublic: false,
           onProgress: (pct) => {
             setUploadProgress(pct);
             onBatchProgress({
@@ -779,13 +773,14 @@ export function useGoogleDrive() {
         const safeTaskTitle = String(taskTitle).replace(/[/\\:*?"<>|\s]+/g, '_');
         const fileName = `${safeEmail}_${safeTaskTitle}_attempt_${attemptNumber}.mp4`;
 
-        // Step 5: Upload to Google Drive with progress
+        // Step 5: Upload to Google Drive with progress (STRICTLY PRIVATE — never public for student task submissions)
         const result = await uploadVideoToGoogleDrive({
           accessToken,
           fileBlob: blob,
           fileName,
           description: `Practical Task Submission Video\nClass: ${cleanClassName}\nTask: ${taskTitle}\nStudent: ${studentEmail}\nAttempt: ${attemptNumber}`,
           folderId: targetFolderId,
+          makePublic: false,
           onProgress: (pct) => {
             setUploadProgress(pct);
             onBatchProgress({

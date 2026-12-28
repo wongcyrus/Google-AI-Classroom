@@ -1,6 +1,22 @@
 variable "project_id" {
   type        = string
-  description = "The Google Cloud / Firebase Project ID"
+  description = "The Google Cloud / Firebase Project ID (must be supplied explicitly via tfvars/CLI)"
+
+  validation {
+    condition     = can(regex("^[a-z][a-z0-9-]{4,28}[a-z0-9]$", var.project_id))
+    error_message = "project_id must be a valid 6-30 character lowercase GCP project ID."
+  }
+}
+
+variable "environment" {
+  type        = string
+  description = "Deployment environment tier: production (default), staging, or development. Never inferred from project_id substring."
+  default     = "production"
+
+  validation {
+    condition     = contains(["production", "staging", "development"], var.environment)
+    error_message = "environment must be one of: production, staging, development."
+  }
 }
 
 variable "project_name" {
@@ -17,8 +33,8 @@ variable "create_project" {
 
 variable "billing_account" {
   type        = string
-  description = "Google Cloud Billing Account ID (e.g. 01C74C-667DFE-538DBC)"
-  default     = "01C74C-667DFE-538DBC"
+  description = "Google Cloud Billing Account ID (must be supplied explicitly when create_project = true; never hardcoded)"
+  default     = ""
 }
 
 variable "region" {
@@ -33,10 +49,10 @@ variable "web_app_name" {
   default     = "CDCA Web App"
 }
 
-variable "recaptcha_site_key" {
+variable "student_email_domains" {
   type        = string
-  description = "reCAPTCHA v3 site key for frontend"
-  default     = "6LeIxAcTAAAAAJcZVRqyHh71UMIEGNQ_MXjiZKhI"
+  description = "Comma-separated institutional student email domains for web-app .env (explicitly configured; never auto-adds gmail.com)"
+  default     = ""
 }
 
 variable "google_client_id" {
@@ -53,8 +69,8 @@ variable "custom_domains" {
 
 variable "smtp_user" {
   type        = string
-  description = "SMTP sender username (e.g. noreply@vtc.edu.hk)"
-  default     = "noreply@vtc.edu.hk"
+  description = "SMTP sender username (supply explicitly via tfvars)"
+  default     = ""
 }
 
 variable "smtp_host" {
@@ -110,6 +126,9 @@ variable "enable_email_password_signin" {
 
 variable "enforce_app_check_services" {
   type        = set(string)
-  description = "Additional Firebase/GCP service IDs to enforce Firebase App Check on (e.g. firestore.googleapis.com, firebasestorage.googleapis.com)"
-  default     = []
+  description = "Firebase/GCP service IDs to enforce Firebase App Check on (fail-closed default enforces Firestore & Storage)"
+  default = [
+    "firestore.googleapis.com",
+    "firebasestorage.googleapis.com"
+  ]
 }

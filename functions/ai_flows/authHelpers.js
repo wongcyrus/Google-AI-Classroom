@@ -2,12 +2,14 @@ import { getFirestore } from 'firebase-admin/firestore';
 import { HttpsError } from 'firebase-functions/v2/https';
 
 export function isAdminCaller(auth) {
-  return auth?.token?.role === 'admin';
+  if (auth?.token?.role !== 'admin') return false;
+  if (auth?.token?.email_verified === false) return false;
+  return true;
 }
 
 export function isVerifiedAuthCaller(auth) {
   if (isAdminCaller(auth)) return true;
-  return auth?.token?.email_verified === true;
+  return Boolean(auth?.uid) && auth?.token?.email_verified === true;
 }
 
 export function isTeacherRoleCaller(auth) {
@@ -86,11 +88,12 @@ export async function assertTeacherInClass(
   if (!auth?.uid && !isAdminCaller(auth)) {
     throw new HttpsError('unauthenticated', 'User must be authenticated.');
   }
-  if (isAdminCaller(auth)) {
-    return {};
-  }
   if (!classId || typeof classId !== 'string') {
     throw new HttpsError('invalid-argument', 'classId is required.');
+  }
+  if (isAdminCaller(auth)) {
+    const adminClassSnap = await getClassDocRef(db, classId).get().catch(() => null);
+    return (adminClassSnap?.exists && typeof adminClassSnap.data === 'function' ? adminClassSnap.data() : {}) || {};
   }
   const classSnap = await getClassDocRef(db, classId).get();
   if (!classSnap?.exists) {

@@ -43,54 +43,27 @@ function getCurrentProjectId() {
 }
 
 export function isDevOrLocalEnv() {
-  const projectId = getCurrentProjectId();
   return (
     process.env.FUNCTIONS_EMULATOR === 'true' ||
     process.env.VITEST === 'true' ||
     process.env.NODE_ENV === 'test' ||
-    projectId.includes('dev')
+    process.env.ALLOW_LOCALHOST_ORIGINS === 'true'
   );
 }
 
 const ENV_CUSTOM_DOMAINS = getDynamicCustomDomains();
 
-export const ALLOWED_RP_IDS = [
-  ...ENV_CUSTOM_DOMAINS,
-  'it114115-2627.web.app',
-  'it114115-2627.firebaseapp.com',
-  'it114115-dev-2026.web.app',
-  'it114115-dev-2026.firebaseapp.com',
-  'localhost',
-  '127.0.0.1',
-];
-
-export const ALLOWED_ORIGINS = [
-  ...ENV_CUSTOM_DOMAINS.map((d) => `https://${d}`),
-  'https://it114115-2627.web.app',
-  'https://it114115-2627.firebaseapp.com',
-  'https://it114115-dev-2026.web.app',
-  'https://it114115-dev-2026.firebaseapp.com',
-  'http://localhost:5173',
-  'http://localhost:3000',
-  'http://localhost:4173',
-  'http://127.0.0.1:5173',
-  'http://127.0.0.1:3000',
-  'http://127.0.0.1:4173',
-];
-
 export function getAllowedRpIds() {
   const dynamicCustom = getDynamicCustomDomains();
+  const projectId = getCurrentProjectId();
   const baseProd = [
     ...dynamicCustom,
-    'it114115-2627.web.app',
-    'it114115-2627.firebaseapp.com',
+    ...(projectId ? [`${projectId}.web.app`, `${projectId}.firebaseapp.com`] : []),
   ];
   if (isDevOrLocalEnv()) {
     return [
       ...new Set([
         ...baseProd,
-        'it114115-dev-2026.web.app',
-        'it114115-dev-2026.firebaseapp.com',
         'localhost',
         '127.0.0.1',
       ]),
@@ -98,6 +71,11 @@ export function getAllowedRpIds() {
   }
   return [...new Set(baseProd)];
 }
+
+export const ALLOWED_RP_IDS = getAllowedRpIds();
+export const ALLOWED_ORIGINS = ALLOWED_RP_IDS.map((d) =>
+  d === 'localhost' || d === '127.0.0.1' ? `http://${d}:5173` : `https://${d}`
+);
 
 export function getExpectedOriginsForRpId(rpID) {
   const normalized = (rpID || '').trim().toLowerCase();
@@ -118,9 +96,6 @@ export function getExpectedOriginsForRpId(rpID) {
       origins.push(`https://${domain}`);
     }
   }
-  if (!normalized.endsWith('.web.app') && !normalized.endsWith('.firebaseapp.com')) {
-    origins.push(`https://www.${normalized}`);
-  }
   return [...new Set(origins)];
 }
 
@@ -130,13 +105,57 @@ function timingSafeEqualString(a, b) {
   return crypto.timingSafeEqual(hashA, hashB);
 }
 
+const VALID_ROLES = new Set(['student', 'teacher', 'admin']);
+const DEVICE_FINGERPRINT_REGEX = /^[A-Za-z0-9_.:-]{8,256}$/;
+
+function requireAuthoritativeRole(roleClaim) {
+  if (typeof roleClaim === 'string' && VALID_ROLES.has(roleClaim)) {
+    return roleClaim;
+  }
+  throw new HttpsError('permission-denied', 'Account role claim is missing or revoked.');
+}
+
+function requireValidDeviceFingerprint(fp) {
+  if (typeof fp !== 'string' || !DEVICE_FINGERPRINT_REGEX.test(fp.trim())) {
+    throw new HttpsError(
+      'invalid-argument',
+      'A valid mobile device fingerprint is required for hardware-bound passkey security.'
+    );
+  }
+  return fp.trim();
+}
+
+function maskEmailForDisplay(email) {
+  if (!email || typeof email !== 'string' || !email.includes('@')) return '';
+  const [local, domain] = email.trim().split('@');
+  const visible = local.slice(0, Math.min(2, local.length));
+  return `${visible}***@${domain}`;
+}
+
+async function assertActiveVerifiedAuthUser(uid) {
+  let userRecord;
+  try {
+    userRecord = await getAuth().getUser(uid);
+  } catch {
+    throw new HttpsError('not-found', 'Associated user account could not be found.');
+  }
+  if (userRecord.disabled) {
+    throw new HttpsError('permission-denied', 'This account has been disabled.');
+  }
+  const authoritativeRole = requireAuthoritativeRole(userRecord.customClaims?.role);
+  if (userRecord.emailVerified !== true && authoritativeRole !== 'admin') {
+    throw new HttpsError('permission-denied', 'Please verify your email address before continuing.');
+  }
+  return { userRecord, authoritativeRole };
+}
+
 /**
- * Resolves safe RP ID based on client request or runtime environment
+ * Resolves safe RP ID strictly from allowlist; rejects untrusted clientRpId (fail closed).
  */
 export function resolveRpId(clientRpId) {
   const allowedSet = new Set(getAllowedRpIds());
-  if (clientRpId) {
-    const normalized = clientRpId.trim().toLowerCase();
+  if (clientRpId !== undefined && clientRpId !== null && String(clientRpId).trim() !== '') {
+    const normalized = String(clientRpId).trim().toLowerCase();
 
     if (normalized.startsWith('www.')) {
       const apex = normalized.slice(4);
@@ -147,13 +166,34 @@ export function resolveRpId(clientRpId) {
     if (allowedSet.has(normalized)) {
       return normalized;
     }
+    throw new HttpsError('invalid-argument', `Unauthorized RP ID: "${normalized}".`);
   }
   const projectId = getCurrentProjectId();
-
-  if (projectId.includes('dev')) {
-    return 'it114115-dev-2026.web.app';
+  if (projectId) {
+    return `${projectId}.web.app`;
   }
-  return 'it114115-2627.web.app';
+  const dynamicCustom = getDynamicCustomDomains();
+  if (dynamicCustom.length > 0) {
+    return dynamicCustom[0];
+  }
+  if (isDevOrLocalEnv()) {
+    return 'localhost';
+  }
+  throw new HttpsError('failed-precondition', 'Unable to resolve RP ID for current project.');
+}
+
+function resolveVerificationRpId(storedRpId, clientRpId) {
+  if (!storedRpId) {
+    throw new HttpsError('failed-precondition', 'Missing server-recorded RP ID on challenge.');
+  }
+  const expectedRpId = resolveRpId(storedRpId);
+  if (clientRpId !== undefined && clientRpId !== null && String(clientRpId).trim() !== '') {
+    const normalizedClient = resolveRpId(clientRpId);
+    if (normalizedClient !== expectedRpId) {
+      throw new HttpsError('permission-denied', 'RP ID mismatch between challenge and verification.');
+    }
+  }
+  return expectedRpId;
 }
 
 /**
@@ -165,7 +205,7 @@ export async function handleRequestPasskeyPairingToken({ studentUid, studentEmai
     throw new HttpsError('unauthenticated', 'User must be authenticated to request pairing token.');
   }
 
-  const role = callerRole || deriveUserRole(studentEmail) || 'student';
+  const role = requireAuthoritativeRole(callerRole);
   const canReplaceOwnPasskey = role === 'teacher' || role === 'admin' || isPasskeySharingWhitelisted(studentEmail);
   if (!canReplaceOwnPasskey) {
     const existingPasskeyDoc = await db.doc(`studentPasskeys/${studentUid}`).get();
@@ -220,16 +260,17 @@ export async function handleGetPasskeyRegistrationOptions({ pairingToken, client
       throw new HttpsError('deadline-exceeded', 'This pairing token has expired. Please refresh the QR code on your PC.');
     }
 
+    const { userRecord, authoritativeRole } = await assertActiveVerifiedAuthUser(tokenData.studentUid);
     studentUid = tokenData.studentUid;
-    studentEmail = tokenData.studentEmail;
-    userRole = tokenData.role || deriveUserRole(tokenData.studentEmail) || 'student';
+    studentEmail = (userRecord.email || tokenData.studentEmail || '').toLowerCase();
+    userRole = authoritativeRole;
   } else if (auth && auth.uid) {
     if (!isVerifiedAuthCaller(auth)) {
       throw new HttpsError('permission-denied', 'Email verification is required before registering a passkey.');
     }
     studentUid = auth.uid;
-    studentEmail = auth.token?.email || '';
-    userRole = auth.token?.role || deriveUserRole(studentEmail) || 'student';
+    studentEmail = (auth.token?.email || '').toLowerCase();
+    userRole = requireAuthoritativeRole(auth.token?.role);
   } else {
     throw new HttpsError('invalid-argument', 'Missing pairing token or authenticated user session.');
   }
@@ -322,11 +363,12 @@ export async function handleVerifyPasskeyRegistration({ pairingToken, attestatio
       throw new HttpsError('deadline-exceeded', 'Pairing token expired.');
     }
 
+    const { userRecord, authoritativeRole } = await assertActiveVerifiedAuthUser(tokenData.studentUid);
     expectedChallenge = tokenData.currentChallenge;
     rpIdUsed = tokenData.rpIdUsed;
     studentUid = tokenData.studentUid;
-    studentEmail = tokenData.studentEmail;
-    userRole = tokenData.role || deriveUserRole(tokenData.studentEmail) || 'student';
+    studentEmail = (userRecord.email || tokenData.studentEmail || '').toLowerCase();
+    userRole = authoritativeRole;
   } else if (auth && auth.uid) {
     if (!isVerifiedAuthCaller(auth)) {
       throw new HttpsError('permission-denied', 'Email verification is required before registering a passkey.');
@@ -346,8 +388,8 @@ export async function handleVerifyPasskeyRegistration({ pairingToken, attestatio
 
     expectedChallenge = challengeData.currentChallenge;
     rpIdUsed = challengeData.rpIdUsed;
-    studentEmail = challengeData.studentEmail || auth.token?.email || '';
-    userRole = challengeData.role || auth.token?.role || deriveUserRole(studentEmail) || 'student';
+    studentEmail = (auth.token?.email || challengeData.studentEmail || '').toLowerCase();
+    userRole = requireAuthoritativeRole(auth.token?.role);
   } else {
     throw new HttpsError('invalid-argument', 'Missing pairing token or authenticated user session.');
   }
@@ -356,7 +398,8 @@ export async function handleVerifyPasskeyRegistration({ pairingToken, attestatio
     throw new HttpsError('failed-precondition', 'No registration challenge found.');
   }
 
-  const rpID = resolveRpId(clientRpId || rpIdUsed);
+  const validFingerprint = requireValidDeviceFingerprint(deviceFingerprint);
+  const rpID = resolveVerificationRpId(rpIdUsed, clientRpId);
 
   let verification;
   try {
@@ -387,29 +430,27 @@ export async function handleVerifyPasskeyRegistration({ pairingToken, attestatio
   // =========================================================================
   const isIncomingWhitelisted = userRole === 'teacher' || userRole === 'admin' || isPasskeySharingWhitelisted(studentEmail);
 
-  if (deviceFingerprint) {
-    const existingDeviceSnap = await db.collection('studentPasskeys')
-      .where('deviceFingerprint', '==', deviceFingerprint)
-      .get();
+  const existingDeviceSnap = await db.collection('studentPasskeys')
+    .where('deviceFingerprint', '==', validFingerprint)
+    .get();
 
-    if (!existingDeviceSnap.empty) {
-      for (const doc of existingDeviceSnap.docs) {
-        if (doc.id !== studentUid) {
-          const existingData = doc.data() || {};
-          const boundEmail = existingData.studentEmail || doc.id;
-          const existingRole = existingData.role || deriveUserRole(boundEmail) || 'student';
-          const isExistingWhitelisted = existingRole === 'teacher' || existingRole === 'admin' || isPasskeySharingWhitelisted(boundEmail);
+  if (!existingDeviceSnap.empty) {
+    for (const doc of existingDeviceSnap.docs) {
+      if (doc.id !== studentUid) {
+        const existingData = doc.data() || {};
+        const boundEmail = existingData.studentEmail || doc.id;
+        const existingRole = VALID_ROLES.has(existingData.role) ? existingData.role : 'student';
+        const isExistingWhitelisted = existingRole === 'teacher' || existingRole === 'admin' || isPasskeySharingWhitelisted(boundEmail);
 
-          // Enforce 1 Phone = 1 Student lock if neither account is a teacher or whitelisted
-          if (!isIncomingWhitelisted && !isExistingWhitelisted) {
-            console.warn(`[verifyPasskeyRegistration] Hardware collision! Phone ${deviceFingerprint} already registered to student ${boundEmail}`);
-            throw new HttpsError(
-              'already-exists',
-              `Hardware Lock: This physical phone is already bound to student account (${boundEmail}). Each mobile phone can only be used by one student.`
-            );
-          } else {
-            console.info(`[verifyPasskeyRegistration] Multi-role device sharing permitted for phone ${deviceFingerprint} between ${boundEmail} and ${studentEmail}`);
-          }
+        // Enforce 1 Phone = 1 Student lock if neither account is a teacher or whitelisted
+        if (!isIncomingWhitelisted && !isExistingWhitelisted) {
+          console.warn(`[verifyPasskeyRegistration] Hardware collision! Phone ${validFingerprint} already registered to student ${boundEmail}`);
+          throw new HttpsError(
+            'already-exists',
+            `Hardware Lock: This physical phone is already bound to another student account. Each mobile phone can only be used by one student.`
+          );
+        } else {
+          console.info(`[verifyPasskeyRegistration] Multi-role device sharing permitted for phone ${validFingerprint} between ${boundEmail} and ${studentEmail}`);
         }
       }
     }
@@ -478,7 +519,7 @@ export async function handleVerifyPasskeyRegistration({ pairingToken, attestatio
       role: userRole,
       credentialID,
       credentialPublicKey,
-      deviceFingerprint: deviceFingerprint || null,
+      deviceFingerprint: validFingerprint,
       counter: credential.counter || 0,
       deviceModel: deviceModel || 'Mobile Device',
       transports,
@@ -530,9 +571,8 @@ export async function handleGetPasskeyAuthOptions({ classId, bingoId, clientRpId
   if (!passkeyDoc.exists) {
     return {
       error: 'no_passkey',
-      studentEmail: bingoData.studentEmail,
-      canRegisterWithPassword: true,
-      message: 'No paired phone found for this student account. Please log in with your password to register your phone passkey.',
+      studentEmail: maskEmailForDisplay(bingoData.studentEmail),
+      message: 'No paired phone found for this student account. Please ask your instructor or pair your phone from an authenticated session.',
     };
   }
 
@@ -558,10 +598,9 @@ export async function handleGetPasskeyAuthOptions({ classId, bingoId, clientRpId
 
   return {
     options,
-    studentEmail: bingoData.studentEmail,
+    studentEmail: maskEmailForDisplay(bingoData.studentEmail),
     timeLimitSeconds: bingoData.timeLimitSeconds,
     expiresAtMillis: bingoData.expiresAtMillis,
-    deviceModel: passkey.deviceModel,
   };
 }
 
@@ -592,6 +631,8 @@ export async function handleVerifyPasskeyAuth({ classId, bingoId, assertionRespo
   }
 
   const studentUid = bingoData.studentUid;
+  await assertActiveVerifiedAuthUser(studentUid);
+
   const passkeyRef = db.doc(`studentPasskeys/${studentUid}`);
   const passkeyDoc = await passkeyRef.get();
 
@@ -601,9 +642,10 @@ export async function handleVerifyPasskeyAuth({ classId, bingoId, assertionRespo
 
   const passkey = passkeyDoc.data();
 
-  // Verify device fingerprint if bound (fail closed if omitted or mismatched)
-  if (passkey.deviceFingerprint && (!deviceFingerprint || passkey.deviceFingerprint !== deviceFingerprint)) {
-    console.warn(`[verifyPasskeyAuth] Device mismatch! Registered: ${passkey.deviceFingerprint}, got: ${deviceFingerprint || 'missing'}`);
+  // Fail-closed hardware device fingerprint verification (never skip if stored fingerprint is missing!)
+  const incomingFingerprint = requireValidDeviceFingerprint(deviceFingerprint);
+  if (!passkey.deviceFingerprint || passkey.deviceFingerprint !== incomingFingerprint) {
+    console.warn(`[verifyPasskeyAuth] Device mismatch! Registered: ${passkey.deviceFingerprint || 'MISSING'}, got: ${incomingFingerprint}`);
     throw new HttpsError('permission-denied', 'Device Mismatch: Attendance must be verified using your registered mobile phone.');
   }
 
@@ -620,7 +662,7 @@ export async function handleVerifyPasskeyAuth({ classId, bingoId, assertionRespo
     throw new HttpsError('failed-precondition', 'Missing authentication challenge on bingo record.');
   }
 
-  const rpID = resolveRpId(clientRpId || bingoData.passkeyRpIdUsed);
+  const rpID = resolveVerificationRpId(bingoData.passkeyRpIdUsed, clientRpId);
 
   let verification;
   try {
@@ -774,6 +816,10 @@ export async function handleVerifyInPersonAttendanceOverride({ classId, bingoId,
   if (!bingoDoc.exists) {
     throw new HttpsError('not-found', 'Bingo record not found.');
   }
+  const bingoData = bingoDoc.data() || {};
+  if (bingoData.studentUid && bingoData.studentUid !== studentUid) {
+    throw new HttpsError('permission-denied', 'Bingo record does not belong to the specified student.');
+  }
 
   await bingoRef.update({
     result: 'passed',
@@ -782,7 +828,7 @@ export async function handleVerifyInPersonAttendanceOverride({ classId, bingoId,
     passkeyVerified: false,
     inPersonClaim: false,
     verifiedByTeacherUid: teacherUid || null,
-    verifiedByTeacherEmail: teacherEmail || 'teacher',
+    verifiedByTeacherEmail: teacherEmail || teacherUid || 'unknown',
     verifiedAt: FieldValue.serverTimestamp(),
     pointsAwarded: 10,
   });
@@ -1012,18 +1058,19 @@ export async function handleGetDesktopLoginPasskeyOptions({ sessionId, token, cl
     throw new HttpsError('deadline-exceeded', 'Login session expired. Please refresh the QR code on the desktop.');
   }
 
-  // Validate dynamic rotating token if session has a secret
-  if (sessionData.sessionSecret) {
-    const rotationIntervalMs = (sessionData.rotationIntervalSeconds || DEFAULT_DESKTOP_QR_ROTATION_INTERVAL_SEC) * 1000;
-    if (!isValidDesktopQrToken(sessionData.sessionSecret, token, Date.now(), rotationIntervalMs)) {
-      throw new HttpsError(
-        'invalid-argument',
-        'Expired or invalid QR code. Please scan the current live QR code displayed on the lab desktop screen.'
-      );
-    }
+  // Fail closed: sessionSecret MUST exist and rotating token MUST be valid
+  if (!sessionData.sessionSecret) {
+    throw new HttpsError('failed-precondition', 'Login session is missing required security secret.');
+  }
+  const rotationIntervalMs = (sessionData.rotationIntervalSeconds || DEFAULT_DESKTOP_QR_ROTATION_INTERVAL_SEC) * 1000;
+  if (!isValidDesktopQrToken(sessionData.sessionSecret, token, Date.now(), rotationIntervalMs)) {
+    throw new HttpsError(
+      'invalid-argument',
+      'Expired or invalid QR code. Please scan the current live QR code displayed on the lab desktop screen.'
+    );
   }
 
-  const rpID = resolveRpId(clientRpId || sessionData.rpId);
+  const rpID = resolveVerificationRpId(sessionData.rpId, clientRpId);
   const options = await generateAuthenticationOptions({
     rpID,
     userVerification: 'required',
@@ -1069,16 +1116,16 @@ export async function handleVerifyDesktopLoginPasskey({ sessionId, token, authen
     throw new HttpsError('deadline-exceeded', 'Login session expired.');
   }
 
-  // Validate dynamic rotating token if session has a secret
-  if (sessionData.sessionSecret) {
-    const tokenToVerify = token || sessionData.tokenUsed;
-    const rotationIntervalMs = (sessionData.rotationIntervalSeconds || DEFAULT_DESKTOP_QR_ROTATION_INTERVAL_SEC) * 1000;
-    if (!isValidDesktopQrToken(sessionData.sessionSecret, tokenToVerify, Date.now(), rotationIntervalMs)) {
-      throw new HttpsError(
-        'invalid-argument',
-        'The scanned login QR token has expired. Please scan the live QR code on the desktop.'
-      );
-    }
+  // Fail closed: sessionSecret MUST exist and explicit live rotating token MUST be verified (no tokenUsed fallback!)
+  if (!sessionData.sessionSecret) {
+    throw new HttpsError('failed-precondition', 'Login session is missing required security secret.');
+  }
+  const rotationIntervalMs = (sessionData.rotationIntervalSeconds || DEFAULT_DESKTOP_QR_ROTATION_INTERVAL_SEC) * 1000;
+  if (!isValidDesktopQrToken(sessionData.sessionSecret, token, Date.now(), rotationIntervalMs)) {
+    throw new HttpsError(
+      'invalid-argument',
+      'The scanned login QR token is missing or expired. Please scan the live QR code on the desktop.'
+    );
   }
 
   const expectedChallenge = sessionData.challenge;
@@ -1105,34 +1152,18 @@ export async function handleVerifyDesktopLoginPasskey({ sessionId, token, authen
   const passkeyData = passkeyDoc.data();
   const studentUid = passkeyDoc.id;
 
-  // Verify authoritative Firebase Auth account state (not disabled, email verified)
-  let userRecord;
-  try {
-    userRecord = await getAuth().getUser(studentUid);
-  } catch (e) {
-    console.warn(`[verifyDesktopLoginPasskey] Could not fetch userRecord for ${studentUid}:`, e.message);
-    throw new HttpsError('not-found', 'Associated user account could not be found.');
-  }
-
-  if (userRecord.disabled) {
-    throw new HttpsError('permission-denied', 'This account has been disabled.');
-  }
-  const authoritativeClaimRole = userRecord.customClaims?.role;
-  if (userRecord.emailVerified !== true && authoritativeClaimRole !== 'admin') {
-    throw new HttpsError('permission-denied', 'Please verify your email address before signing in.');
-  }
-
-  // Derive authoritative role from Firebase Auth custom claims first (never trust mutable passkey doc role over claims)
+  // Verify authoritative Firebase Auth account state (not disabled, email verified, authoritative role claim — zero fallback!)
+  const { userRecord, authoritativeRole: detectedRole } = await assertActiveVerifiedAuthUser(studentUid);
   const effectiveEmail = (userRecord.email || passkeyData.studentEmail || '').toLowerCase();
-  const detectedRole = authoritativeClaimRole || (effectiveEmail ? deriveUserRole(effectiveEmail) : null) || 'student';
 
-  // Verify device fingerprint if bound (fail closed if omitted or mismatched)
-  if (passkeyData.deviceFingerprint && (!deviceFingerprint || passkeyData.deviceFingerprint !== deviceFingerprint)) {
-    console.warn(`[verifyDesktopLoginPasskey] Device mismatch! Registered: ${passkeyData.deviceFingerprint}, got: ${deviceFingerprint || 'missing'}`);
+  // Fail-closed hardware device fingerprint check
+  const incomingFingerprint = requireValidDeviceFingerprint(deviceFingerprint);
+  if (!passkeyData.deviceFingerprint || passkeyData.deviceFingerprint !== incomingFingerprint) {
+    console.warn(`[verifyDesktopLoginPasskey] Device mismatch! Registered: ${passkeyData.deviceFingerprint || 'MISSING'}, got: ${incomingFingerprint}`);
     throw new HttpsError('permission-denied', 'Device Mismatch: This passkey was registered on a different physical smartphone.');
   }
 
-  const rpID = resolveRpId(clientRpId || sessionData.rpIdUsed);
+  const rpID = resolveVerificationRpId(sessionData.rpIdUsed || sessionData.rpId, clientRpId);
 
   let verification;
   try {
@@ -1271,15 +1302,7 @@ export async function handleClaimDesktopLoginToken({ sessionId, pollSecret }) {
     return { status: txResult.status };
   }
 
-  const userRecord = await getAuth().getUser(txResult.studentUid);
-  if (userRecord.disabled) {
-    throw new HttpsError('permission-denied', 'This account has been disabled.');
-  }
-  const authoritativeRole = userRecord.customClaims?.role || txResult.role || 'student';
-  if (userRecord.emailVerified !== true && authoritativeRole !== 'admin') {
-    throw new HttpsError('permission-denied', 'Please verify your email address before signing in.');
-  }
-
+  const { userRecord, authoritativeRole } = await assertActiveVerifiedAuthUser(txResult.studentUid);
   const customToken = await getAuth().createCustomToken(txResult.studentUid, { role: authoritativeRole });
 
   return {
@@ -1440,55 +1463,31 @@ export async function handleApproveTeacherPasskeyBypass({
     };
   }
 
+  // Resolve targetUid strictly from class roster in classes/${classId} (no global studentPasskeys / Auth fallbacks!)
+  const classDoc = await db.doc(`classes/${classId}`).get();
+  if (!classDoc.exists) {
+    throw new HttpsError('not-found', `Class ${classId} not found.`);
+  }
+  const classData = classDoc.data() || {};
+  const studentsMap = classData.students || {};
   if (!targetUid && targetEmail) {
-    const snap = await db.collection('studentPasskeys')
-      .where('studentEmail', '==', targetEmail)
-      .limit(1)
-      .get();
-    if (!snap.empty) {
-      targetUid = snap.docs[0].id;
+    const foundUid = Object.keys(studentsMap).find(
+      (uid) => typeof studentsMap[uid] === 'string' && studentsMap[uid].trim().toLowerCase() === targetEmail
+    );
+    if (foundUid) {
+      targetUid = foundUid;
     }
   }
 
-  // Fallback: resolve targetUid from class roster in classes/${classId}
-  if (!targetUid && targetEmail && classId) {
-    try {
-      const classDoc = await db.doc(`classes/${classId}`).get();
-      if (classDoc.exists) {
-        const classData = classDoc.data() || {};
-        const students = classData.students || {};
-        const foundUid = Object.keys(students).find(
-          (uid) => (students[uid] || '').toLowerCase() === targetEmail.toLowerCase()
-        );
-        if (foundUid) {
-          targetUid = foundUid;
-        }
-      }
-    } catch (e) {
-      console.warn(`[handleApproveTeacherPasskeyBypass] Could not resolve studentUid from class doc ${classId}:`, e.message);
-    }
-  }
-
-  // Fallback: resolve targetUid from Firebase Auth
-  if (!targetUid && targetEmail) {
-    try {
-      const authUser = await getAuth().getUserByEmail(targetEmail);
-      if (authUser && authUser.uid) {
-        targetUid = authUser.uid;
-      }
-    } catch (e) {
-      console.warn(`[handleApproveTeacherPasskeyBypass] Could not resolve studentUid from Auth for ${targetEmail}:`, e.message);
-    }
-  }
-
-  if (!targetUid) {
-    throw new HttpsError('invalid-argument', 'Could not resolve studentUid for bypass.');
+  if (!targetUid || !studentsMap[targetUid]) {
+    throw new HttpsError('permission-denied', 'Target student is not enrolled in this class.');
   }
 
   const rawDurationMin = Number(bypassDurationMinutes);
-  const durationMin = Number.isFinite(rawDurationMin)
-    ? Math.min(240, Math.max(15, Math.round(rawDurationMin)))
-    : 180;
+  if (!Number.isFinite(rawDurationMin) || rawDurationMin < 15 || rawDurationMin > 240) {
+    throw new HttpsError('invalid-argument', 'bypassDurationMinutes must be between 15 and 240 minutes.');
+  }
+  const durationMin = Math.round(rawDurationMin);
   const expiresAtMillis = Date.now() + durationMin * 60 * 1000;
 
   // Set bypass in studentProperties
@@ -1547,45 +1546,52 @@ export async function handleVerifyTeacherPasskeyBypassPin({ classId, studentUid,
     throw new HttpsError('not-found', 'Class not found.');
   }
 
-  const classData = classDoc.data();
-  const validPin = classData.teacherBypassPin || classData.emergencyPasskeyPin;
+  const classData = classDoc.data() || {};
+  // Never fall back to stale legacy emergencyPasskeyPin field
+  const validPin = classData.teacherBypassPin;
+  if (classData.teacherBypassPinExpiresAtMillis && Date.now() > Number(classData.teacherBypassPinExpiresAtMillis)) {
+    throw new HttpsError('deadline-exceeded', 'The teacher emergency PIN for this class has expired.');
+  }
 
-  // Enforce per-(classId, studentUid) brute-force lockout (5 failed attempts -> 15 min lockout)
+  // Atomically enforce per-(classId, studentUid) brute-force lockout inside a transaction (no race condition!)
   const MAX_PIN_ATTEMPTS = 5;
   const LOCKOUT_MS = 15 * 60 * 1000;
   const attemptRef = db.doc(`classes/${classId}/pinAttempts/${studentUid}`);
-  const attemptDoc = await attemptRef.get();
-  const attemptData = attemptDoc?.exists ? attemptDoc.data() || {} : {};
-  const now = Date.now();
-
-  if (attemptData.lockedUntilMillis && now < attemptData.lockedUntilMillis) {
-    throw new HttpsError(
-      'resource-exhausted',
-      'Too many failed PIN attempts. Please wait 15 minutes or ask your instructor to approve from the podium.'
-    );
-  }
-
   const submittedPin = String(pin).trim();
   const expectedPin = validPin ? String(validPin).trim() : '';
   const isValidPin = Boolean(expectedPin) && timingSafeEqualString(submittedPin, expectedPin);
 
-  if (!isValidPin) {
-    const prevCount = attemptData.lockedUntilMillis && now >= attemptData.lockedUntilMillis
-      ? 0
-      : (Number(attemptData.failedCount) || 0);
-    const nextCount = prevCount + 1;
-    const lockedUntilMillis = nextCount >= MAX_PIN_ATTEMPTS ? now + LOCKOUT_MS : null;
-    await attemptRef.set({
-      failedCount: nextCount,
-      lastFailedAt: FieldValue.serverTimestamp(),
-      lockedUntilMillis,
-      expireAt: new Date(now + 24 * 60 * 60 * 1000),
-    });
-    throw new HttpsError('permission-denied', 'Invalid teacher emergency PIN.');
-  }
+  await db.runTransaction(async (tx) => {
+    const attemptDoc = await tx.get(attemptRef);
+    const attemptData = attemptDoc?.exists ? attemptDoc.data() || {} : {};
+    const now = Date.now();
 
-  // Clear attempt counter on valid PIN
-  await attemptRef.delete().catch(() => {});
+    if (attemptData.lockedUntilMillis && now < attemptData.lockedUntilMillis) {
+      throw new HttpsError(
+        'resource-exhausted',
+        'Too many failed PIN attempts. Please wait 15 minutes or ask your instructor to approve from the podium.'
+      );
+    }
+
+    if (!isValidPin) {
+      const prevCount = attemptData.lockedUntilMillis && now >= attemptData.lockedUntilMillis
+        ? 0
+        : (Number(attemptData.failedCount) || 0);
+      const nextCount = prevCount + 1;
+      const lockedUntilMillis = nextCount >= MAX_PIN_ATTEMPTS ? now + LOCKOUT_MS : null;
+      tx.set(attemptRef, {
+        failedCount: nextCount,
+        lastFailedAt: FieldValue.serverTimestamp(),
+        lockedUntilMillis,
+        expireAt: new Date(now + 24 * 60 * 60 * 1000),
+      });
+      throw new HttpsError('permission-denied', 'Invalid teacher emergency PIN.');
+    }
+
+    if (attemptDoc?.exists) {
+      tx.delete(attemptRef);
+    }
+  });
 
   const expiresAtMillis = Date.now() + 180 * 60 * 1000; // 180 minutes
 
@@ -1781,7 +1787,7 @@ export async function handleGetLecturePasskeyAuthOptions({ classId, bingoId, tok
   });
 
   const challengeId = crypto.randomUUID();
-  const challengeExpiresAtMillis = Date.now() + 2 * 60 * 1000; // 2 minutes
+  const challengeExpiresAtMillis = Date.now() + 45 * 1000; // 45s TTL aligned with anti-relay rotation window
 
   await db.doc(`classes/${classId}/bingoRecords/${bingoId}/challenges/${challengeId}`).set({
     challengeId,
@@ -1852,21 +1858,15 @@ export async function handleVerifyLecturePasskeyAuth({
     throw new HttpsError('deadline-exceeded', 'Verification challenge expired.');
   }
 
-  // Validate token if provided or stored in challenge
-  const tokenToVerify = token || challengeData.token;
+  // Require explicit rotating token on verification (no fallback to challengeData.token or creation-time relay window!)
+  if (!bingoData.sessionSecret) {
+    throw new HttpsError('failed-precondition', 'Lecture attendance session is missing required security secret.');
+  }
   const rotationIntervalMs = bingoData.rotationIntervalMs || (bingoData.rotationIntervalSeconds ? bingoData.rotationIntervalSeconds * 1000 : DEFAULT_LECTURE_QR_ROTATION_INTERVAL_MS);
-  const challengeCreatedAtMillis = typeof challengeData.createdAt?.toMillis === 'function'
-    ? challengeData.createdAt.toMillis()
-    : (challengeData.expiresAtMillis ? challengeData.expiresAtMillis - 2 * 60 * 1000 : Date.now());
-  const isTokenCurrentlyValid = isValidLectureQrToken(bingoData.sessionSecret, tokenToVerify, Date.now(), rotationIntervalMs);
-  const isTokenValidAtChallengeCreation = challengeCreatedAtMillis
-    ? isValidLectureQrToken(bingoData.sessionSecret, tokenToVerify, challengeCreatedAtMillis, rotationIntervalMs)
-    : false;
-
-  if (!isTokenCurrentlyValid && !isTokenValidAtChallengeCreation) {
+  if (!token || !isValidLectureQrToken(bingoData.sessionSecret, token, Date.now(), rotationIntervalMs)) {
     throw new HttpsError(
       'invalid-argument',
-      'The scanned QR token has expired. Please scan the current code on the screen.'
+      'The scanned QR token is missing or expired. Please scan the current live code on the screen.'
     );
   }
 
@@ -1887,38 +1887,42 @@ export async function handleVerifyLecturePasskeyAuth({
   const studentPasskeyDoc = passkeySnap.docs[0];
   const passkeyData = studentPasskeyDoc.data();
   const studentUid = passkeyData.studentUid || studentPasskeyDoc.id;
-  const studentEmail = passkeyData.studentEmail || '';
 
-  // Verify the student is enrolled in this class (or is a teacher/admin in this class)
+  // Authoritatively verify Firebase Auth account state (not disabled, email verified, real role claims — never syntheticAuth!)
+  const { userRecord, authoritativeRole } = await assertActiveVerifiedAuthUser(studentUid);
+  const studentEmail = (userRecord.email || passkeyData.studentEmail || '').toLowerCase();
+
+  // Verify the user is enrolled in this class (or is a teacher/admin in this class)
   const classDoc = await db.doc(`classes/${classId}`).get();
   if (!classDoc?.exists) {
     throw new HttpsError('not-found', 'Class not found.');
   }
   const classData = classDoc.data() || {};
-  const syntheticAuth = {
+  const verifiedAuth = {
     uid: studentUid,
     token: {
       email: studentEmail,
-      email_verified: true,
-      role: passkeyData.role || deriveUserRole(studentEmail) || 'student',
+      email_verified: userRecord.emailVerified === true,
+      role: authoritativeRole,
     },
   };
   const isEnrolled =
-    isStudentInClassData(classData, syntheticAuth) ||
-    isTeacherInClassData(classData, syntheticAuth) ||
-    isAdminCaller(syntheticAuth);
+    isStudentInClassData(classData, verifiedAuth) ||
+    isTeacherInClassData(classData, verifiedAuth) ||
+    isAdminCaller(verifiedAuth);
   if (!isEnrolled) {
     throw new HttpsError('permission-denied', 'Your account is not enrolled in this class.');
   }
 
-  // Check hardware device fingerprint if registered (fail closed if omitted or mismatched)
-  if (passkeyData.deviceFingerprint && (!deviceFingerprint || passkeyData.deviceFingerprint !== deviceFingerprint)) {
-    console.warn(`[verifyLecturePasskeyAuth] Device mismatch for student ${studentEmail}! Registered: ${passkeyData.deviceFingerprint}, scanned: ${deviceFingerprint || 'missing'}`);
+  // Fail-closed hardware device fingerprint check
+  const incomingFingerprint = requireValidDeviceFingerprint(deviceFingerprint);
+  if (!passkeyData.deviceFingerprint || passkeyData.deviceFingerprint !== incomingFingerprint) {
+    console.warn(`[verifyLecturePasskeyAuth] Device mismatch for student ${studentEmail}! Registered: ${passkeyData.deviceFingerprint || 'MISSING'}, scanned: ${incomingFingerprint}`);
     throw new HttpsError('permission-denied', 'Device Mismatch: Attendance must be verified using your registered phone.');
   }
 
   const expectedChallenge = challengeData.challenge;
-  const rpID = resolveRpId(clientRpId || challengeData.rpIdUsed);
+  const rpID = resolveVerificationRpId(challengeData.rpIdUsed, clientRpId);
 
   let verification;
   try {

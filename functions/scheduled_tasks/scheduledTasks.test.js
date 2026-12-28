@@ -579,7 +579,7 @@ describe('Scheduled Tasks & Auto-Capture Time Calculations (functions/scheduled_
 
       expect(mockDoc.set).toHaveBeenCalledWith(
         expect.objectContaining({
-          source: 'cloud_billing_catalog_api',
+          source: 'baseline_vertex_and_live_storage_catalog',
           'cloud-storage': expect.objectContaining({
             ratePerGibMonth: 0.023,
             skuId: '01C0-1EAA-23AD',
@@ -706,6 +706,7 @@ describe('Scheduled Tasks & Auto-Capture Time Calculations (functions/scheduled_
         data: vi.fn(() => ({
           autoBingoEnabled: true,
           isCapturing: true,
+          captureStartedAt: new Date(Date.now() - 30 * 60 * 1000),
           autoBingoIntervalMinutes: 20,
           autoBingoMode: 'question_bank',
           lastAutoBingoAt: { toMillis: () => pastMillis },
@@ -766,6 +767,7 @@ describe('Scheduled Tasks & Auto-Capture Time Calculations (functions/scheduled_
         data: vi.fn(() => ({
           autoBingoEnabled: true,
           isCapturing: true,
+          captureStartedAt: new Date(Date.now() - 10 * 60 * 1000),
           autoBingoIntervalMinutes: 5,
           autoBingoMode: 'question_bank',
           lastAutoBingoAt: { toMillis: () => pastMillis },

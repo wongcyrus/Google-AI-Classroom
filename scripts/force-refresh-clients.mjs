@@ -14,6 +14,7 @@ const modeArg = args.find((a) => a.startsWith('--mode='));
 const msgArg = args.find((a) => a.startsWith('--message='));
 const useNow = args.includes('--now');
 const clearFlag = args.includes('--clear');
+const confirmProd = args.includes('--confirm-production');
 const unknownFlags = args.filter(
   (a) =>
     a.startsWith('--') &&
@@ -22,12 +23,13 @@ const unknownFlags = args.filter(
     !a.startsWith('--mode=') &&
     !a.startsWith('--message=') &&
     a !== '--now' &&
-    a !== '--clear'
+    a !== '--clear' &&
+    a !== '--confirm-production'
 );
 
 if (unknownFlags.length > 0) {
   console.error(
-    `❌ Unknown flag(s): ${unknownFlags.join(', ')}. Supported: --env=dev|prod, --project=<id>, --mode=prompt|force_idle|force_now, --message="<text>", --now, --clear`
+    `❌ Unknown flag(s): ${unknownFlags.join(', ')}. Supported: --env=dev|prod, --project=<id>, --confirm-production, --mode=prompt|force_idle|force_now, --message="<text>", --now, --clear`
   );
   process.exit(1);
 }
@@ -41,8 +43,21 @@ if (rawEnv && !ENV_PROJECT_MAP[rawEnv]) {
 
 const rawTarget = projectArg
   ? projectArg.slice('--project='.length).trim()
-  : rawEnv || positionalProject || 'it114115-2627';
+  : rawEnv || positionalProject || '';
+if (!rawTarget) {
+  console.error('❌ Explicit target required: pass --env=dev|prod or --project=<projectId> (no prod default fallback).');
+  process.exit(1);
+}
 const projectId = ENV_PROJECT_MAP[rawTarget] || rawTarget;
+if (!/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(projectId)) {
+  console.error(`❌ Invalid projectId: "${projectId}".`);
+  process.exit(1);
+}
+const isProd = projectId === 'it114115-2627' || (!projectId.includes('dev') && !projectId.includes('test'));
+if (isProd && !confirmProd) {
+  console.error(`🛑 PRODUCTION SAFETY LOCK: Target '${projectId}' is PRODUCTION. Pass --confirm-production to proceed.`);
+  process.exit(1);
+}
 const mode = modeArg ? modeArg.split('=')[1] : 'force_idle';
 const validModes = ['prompt', 'force_idle', 'force_now'];
 

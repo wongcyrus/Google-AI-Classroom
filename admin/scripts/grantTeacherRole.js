@@ -1,30 +1,37 @@
 import { initializeApp, getApps } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore } from 'firebase-admin/firestore';
+import { resolveExplicitProjectId } from './_projectGuard.mjs';
 
 export async function grantTeacherRoleToEmail(email, { auth, db } = {}) {
+  if (!email || typeof email !== 'string' || !email.includes('@')) {
+    throw new Error(`Invalid email address: ${email}`);
+  }
+  const normalizedEmail = email.trim().toLowerCase();
   let userRecord;
   try {
-    userRecord = await auth.getUserByEmail(email);
-    console.log(`ℹ️ Existing user found: ${email} (UID: ${userRecord.uid})`);
+    userRecord = await auth.getUserByEmail(normalizedEmail);
+    console.log(`ℹ️ Existing user found: ${normalizedEmail} (UID: ${userRecord.uid})`);
   } catch (err) {
     if (err.code === 'auth/user-not-found') {
-      console.log(`✨ User does not exist. Creating passwordless account for: ${email}...`);
+      console.log(`✨ User does not exist. Creating passwordless account for: ${normalizedEmail}...`);
       userRecord = await auth.createUser({
-        email,
+        email: normalizedEmail,
         emailVerified: true,
-        displayName: email.split('@')[0]
+        displayName: normalizedEmail.split('@')[0]
       });
-      console.log(`✅ Created passwordless account for ${email} (UID: ${userRecord.uid})`);
+      console.log(`✅ Created passwordless account for ${normalizedEmail} (UID: ${userRecord.uid})`);
     } else {
       throw err;
     }
   }
 
-  // 1. Set custom claims in Firebase Auth
-  await auth.setCustomUserClaims(userRecord.uid, { role: 'teacher' });
+  // 1. Set custom claims in Firebase Auth (preserve existing claims and never downgrade an admin)
+  const existingClaims = userRecord.customClaims || {};
+  const effectiveRole = existingClaims.role === 'admin' ? 'admin' : 'teacher';
+  await auth.setCustomUserClaims(userRecord.uid, { ...existingClaims, role: effectiveRole });
   await auth.updateUser(userRecord.uid, { emailVerified: true });
-  console.log(`🎉 Successfully granted { role: 'teacher' } to: ${email}`);
+  console.log(`🎉 Successfully granted { role: '${effectiveRole}' } to: ${normalizedEmail}`);
 
   // 2. Migrate or ensure teacher profile document in Firestore
   const uid = userRecord.uid;
@@ -34,7 +41,7 @@ export async function grantTeacherRoleToEmail(email, { auth, db } = {}) {
   const studentDoc = await studentProfileRef.get();
   if (studentDoc.exists) {
     const studentData = studentDoc.data() || {};
-    console.log(`🔄 Migrating profile from studentProfiles to teacherProfiles for ${email}...`);
+    console.log(`🔄 Migrating profile from studentProfiles to teacherProfiles for ${normalizedEmail}...`);
     await teacherProfileRef.set({
       ...studentData,
       migratedFromStudent: true,
@@ -44,34 +51,36 @@ export async function grantTeacherRoleToEmail(email, { auth, db } = {}) {
     console.log(`✅ Profile migrated to teacherProfiles/${uid}`);
   } else {
     await teacherProfileRef.set({
-      email,
+      email: normalizedEmail,
       createdAt: new Date().toISOString()
     }, { merge: true });
   }
 
-  return { uid, email, role: 'teacher' };
+  return { uid, email: normalizedEmail, role: effectiveRole };
 }
 
 export async function main() {
-  const projectId = process.env.GCLOUD_PROJECT || process.env.GOOGLE_CLOUD_PROJECT || 'it114115-dev-2026';
+  const argv = process.argv.slice(2);
+  const projectId = resolveExplicitProjectId({
+    argv,
+    allowProduction: true,
+    prodConfirmFlag: '--confirm-production',
+    usage: 'node admin/scripts/grantTeacherRole.js --project=<projectId> [--confirm-production] <email1> [email2...]',
+  });
+
+  const emails = argv.filter((a) => !a.startsWith('-') && a !== projectId && a.includes('@'));
+  if (emails.length === 0) {
+    console.error('❌ ERROR: At least one explicit email address is required (hardcoded default list removed).');
+    console.error('   Usage: node admin/scripts/grantTeacherRole.js --project=<projectId> [--confirm-production] <email1> [email2...]');
+    process.exit(1);
+  }
+
   if (getApps().length === 0) {
     initializeApp({ projectId });
   }
   const auth = getAuth();
   const db = getFirestore();
 
-  const defaultEmails = [
-    'cywong@vtc.edu.hk',
-    'kcheung@vtc.edu.hk',
-    'rontam@vtc.edu.hk',
-    'hli852@vtc.edu.hk',
-    'kakaleung@vtc.edu.hk',
-    'james.chan@vtc.edu.hk',
-    'ngmanyiu@vtc.edu.hk',
-    'alanpo@vtc.edu.hk'
-  ];
-
-  const emails = process.argv.slice(2).length > 0 ? process.argv.slice(2) : defaultEmails;
   console.log(`Granting teacher roles on project: ${projectId}`);
 
   for (const email of emails) {

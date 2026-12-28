@@ -1,30 +1,50 @@
-// Centralized institutional domain configuration
+// Centralized institutional domain configuration (fail-closed exact matching)
 export const TEACHER_DOMAINS = (import.meta.env.VITE_TEACHER_DOMAINS || 'vtc.edu.hk')
   .split(',')
-  .map(d => d.trim().toLowerCase().replace(/^@/, ''))
-  .filter(Boolean);
+  .map((d) => d.trim().toLowerCase().replace(/^@/, ''))
+  .filter((d) => Boolean(d) && d !== '*');
 
 export const STUDENT_DOMAINS = (import.meta.env.VITE_STUDENT_DOMAINS || 'stu.vtc.edu.hk')
   .split(',')
-  .map(d => d.trim().toLowerCase().replace(/^@/, ''))
-  .filter(Boolean);
+  .map((d) => d.trim().toLowerCase().replace(/^@/, ''))
+  .filter((d) => Boolean(d) && d !== '*');
 
 export const INSTITUTION_NAME = import.meta.env.VITE_INSTITUTION_NAME || 'VTC';
 
-export const STUDENT_USERNAME_REGEX = import.meta.env.VITE_STUDENT_USERNAME_REGEX
-  ? new RegExp(import.meta.env.VITE_STUDENT_USERNAME_REGEX, 'i')
-  : null;
+function safeCompileRegex(pattern, envName) {
+  if (!pattern || typeof pattern !== 'string') return null;
+  const trimmed = pattern.trim();
+  if (!trimmed || trimmed.length > 256) {
+    if (trimmed.length > 256) {
+      console.error(`[domainConfig] Ignoring ${envName}: regex exceeds 256 characters.`);
+    }
+    return null;
+  }
+  try {
+    return new RegExp(trimmed, 'i');
+  } catch (err) {
+    console.error(`[domainConfig] Invalid regex in ${envName}:`, err.message);
+    return null;
+  }
+}
 
-export const TEACHER_USERNAME_REGEX = import.meta.env.VITE_TEACHER_USERNAME_REGEX
-  ? new RegExp(import.meta.env.VITE_TEACHER_USERNAME_REGEX, 'i')
-  : null;
+export const STUDENT_USERNAME_REGEX = safeCompileRegex(
+  import.meta.env.VITE_STUDENT_USERNAME_REGEX,
+  'VITE_STUDENT_USERNAME_REGEX'
+);
 
-export const DEFAULT_TO_STUDENT = import.meta.env.VITE_DEFAULT_TO_STUDENT !== 'false';
+export const TEACHER_USERNAME_REGEX = safeCompileRegex(
+  import.meta.env.VITE_TEACHER_USERNAME_REGEX,
+  'VITE_TEACHER_USERNAME_REGEX'
+);
 
-// Whitelist of accounts permitted to share physical smartphone passkeys across roles or self-unlink for testing (configure via env var)
+// Fail-closed by default: ambiguous same-domain usernames require explicit opt-in
+export const DEFAULT_TO_STUDENT = import.meta.env.VITE_DEFAULT_TO_STUDENT === 'true';
+
+// Whitelist of accounts permitted to share physical smartphone passkeys across roles (empty by default)
 export const PASSKEY_DEVICE_SHARING_WHITELIST = (import.meta.env.VITE_PASSKEY_DEVICE_SHARING_WHITELIST || '')
   .split(',')
-  .map(d => d.trim().toLowerCase())
+  .map((d) => d.trim().toLowerCase())
   .filter(Boolean);
 
 /**
@@ -61,8 +81,6 @@ export function getEmailDomain(email) {
   return clean.substring(atIndex + 1);
 }
 
-const matchesDomain = (domain, targetDomain) => targetDomain === '*' || domain === targetDomain || domain.endsWith('.' + targetDomain);
-
 /**
  * Checks if username matches student pattern.
  * @param {string} username
@@ -83,7 +101,7 @@ export function isTeacherUsername(username) {
 
 /**
  * Derives role ('teacher' | 'student' | null) from email address.
- * Evaluates username regex patterns, domain boundaries, and zero-trust fallbacks.
+ * Uses strict exact domain matching (no wildcards or implicit subdomain escalation).
  * @param {string} email
  * @returns {'teacher' | 'student' | null}
  */
@@ -93,28 +111,25 @@ export function deriveRoleFromEmail(email) {
   const domain = getEmailDomain(email);
   if (!username || !domain) return null;
 
-  const isStudentDom = STUDENT_DOMAINS.some(target => matchesDomain(domain, target));
-  const isTeacherDom = TEACHER_DOMAINS.some(target => matchesDomain(domain, target));
+  const isStudentDom = STUDENT_DOMAINS.includes(domain);
+  const isTeacherDom = TEACHER_DOMAINS.includes(domain);
 
   if (!isStudentDom && !isTeacherDom) return null;
 
-  const exactStudentDom = STUDENT_DOMAINS.some(d => d === '*' || domain === d);
-  const exactTeacherDom = TEACHER_DOMAINS.some(d => d === '*' || domain === d);
-
-  // 1. Username Regex check takes precedence ONLY within matching domain boundaries
+  // 1. Username regex check strictly within matching domain boundaries
   if (isStudentDom && isStudentUsername(username)) return 'student';
-  if (isTeacherDom && (!isStudentDom || exactTeacherDom) && isTeacherUsername(username)) return 'teacher';
+  if (isTeacherDom && isTeacherUsername(username)) return 'teacher';
 
-  // 2. Same-domain check
-  if (exactStudentDom && exactTeacherDom) {
+  // 2. Shared same-domain check
+  if (isStudentDom && isTeacherDom) {
     return DEFAULT_TO_STUDENT ? 'student' : null;
   }
 
-  // 3. Subdomain hierarchy (student subdomains win over parent teacher domains)
+  // 3. Disjoint exact domains
   if (isStudentDom) return 'student';
   if (isTeacherDom) return 'teacher';
 
-  return DEFAULT_TO_STUDENT ? 'student' : null;
+  return null;
 }
 
 /**
@@ -149,6 +164,6 @@ export function isValidInstitutionalEmail(email) {
  * @returns {string} e.g. "@stu.vtc.edu.hk or @vtc.edu.hk"
  */
 export function getAllowedDomainsDescription() {
-  const allDomains = [...STUDENT_DOMAINS, ...TEACHER_DOMAINS].map(d => d === '*' ? '* (any domain)' : `@${d}`);
+  const allDomains = [...STUDENT_DOMAINS, ...TEACHER_DOMAINS].map((d) => `@${d}`);
   return [...new Set(allDomains)].join(' or ');
 }

@@ -1,6 +1,7 @@
 
 import React from 'react';
 import StudentBadge from './common/StudentBadge';
+import { toSafeDriveUrl } from '../utils/safeUrl';
 
 const formatDuration = (seconds) => {
   if (!seconds) return 'N/A';
@@ -183,9 +184,9 @@ const VideoTable = ({ videos, selectedVideos, onSelectVideo, onPlayVideo, onDown
                 <td>{isFailed ? <span style={{ color: '#ef4444' }}>Failed</span> : isProcessing ? <span style={{ color: '#eab308' }}>In Progress</span> : formatDuration(video.duration)}</td>
                 <td>{isFailed || isProcessing ? '—' : formatSize(video.size)}</td>
                 <td>
-                  {video.driveWebViewLink ? (
+                  {toSafeDriveUrl(video.driveWebViewLink) ? (
                     <a
-                      href={video.driveWebViewLink}
+                      href={toSafeDriveUrl(video.driveWebViewLink)}
                       target="_blank"
                       rel="noopener noreferrer"
                       style={{

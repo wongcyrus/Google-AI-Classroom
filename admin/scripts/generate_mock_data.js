@@ -1,6 +1,16 @@
 require('dotenv').config({ path: require('path').resolve(__dirname, '../../web-app/.env') });
 const admin = require('firebase-admin');
+const { resolveExplicitProjectId } = require('./_projectGuard.cjs');
+
+const targetProjectId = resolveExplicitProjectId({
+  allowProduction: false,
+  usage: 'node admin/scripts/generate_mock_data.js <dev-project-id>',
+});
 const serviceAccount = require('../sp.json');
+if (serviceAccount.project_id && serviceAccount.project_id !== targetProjectId) {
+  console.error(`🛑 SAFETY ABORT: sp.json project_id (${serviceAccount.project_id}) does not match explicit dev target (${targetProjectId}).`);
+  process.exit(1);
+}
 
 // --- CONFIGURATION ---
 const MOCK_TEACHERS = [

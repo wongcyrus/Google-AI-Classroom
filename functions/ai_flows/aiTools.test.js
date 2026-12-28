@@ -69,23 +69,77 @@ vi.mock('./ai.js', () => ({
 }));
 
 import {
-  recordAudioIrregularity,
-  recordAudioAudit,
-  sendMessageToStudent,
-  recordIrregularity,
-  recordVideoIrregularity,
-  recordStudentProgress,
-  recordScreenshotAnalysis,
-  sendMessageToTeacher,
-  recordActualWorkingTime,
-  recordTaskDuration,
-  recordLessonFeedback,
-  recordLessonSummary,
+  runWithToolScope,
+  recordAudioIrregularity as rawRecordAudioIrregularity,
+  recordAudioAudit as rawRecordAudioAudit,
+  sendMessageToStudent as rawSendMessageToStudent,
+  recordIrregularity as rawRecordIrregularity,
+  recordVideoIrregularity as rawRecordVideoIrregularity,
+  recordStudentProgress as rawRecordStudentProgress,
+  recordScreenshotAnalysis as rawRecordScreenshotAnalysis,
+  sendMessageToTeacher as rawSendMessageToTeacher,
+  recordActualWorkingTime as rawRecordActualWorkingTime,
+  recordTaskDuration as rawRecordTaskDuration,
+  recordLessonFeedback as rawRecordLessonFeedback,
+  recordLessonSummary as rawRecordLessonSummary,
 } from './aiTools.js';
+
+const withToolScope = (toolFn) => (input) =>
+  runWithToolScope(
+    {
+      classId: input?.classId || 'CLASS_1',
+      studentUid: input?.studentUid || null,
+      allowAudioAuditWrite: true,
+    },
+    () => toolFn(input)
+  );
+
+const recordAudioIrregularity = withToolScope(rawRecordAudioIrregularity);
+const recordAudioAudit = withToolScope(rawRecordAudioAudit);
+const sendMessageToStudent = withToolScope(rawSendMessageToStudent);
+const recordIrregularity = withToolScope(rawRecordIrregularity);
+const recordVideoIrregularity = withToolScope(rawRecordVideoIrregularity);
+const recordStudentProgress = withToolScope(rawRecordStudentProgress);
+const recordScreenshotAnalysis = withToolScope(rawRecordScreenshotAnalysis);
+const sendMessageToTeacher = withToolScope(rawSendMessageToTeacher);
+const recordActualWorkingTime = withToolScope(rawRecordActualWorkingTime);
+const recordTaskDuration = withToolScope(rawRecordTaskDuration);
+const recordLessonFeedback = withToolScope(rawRecordLessonFeedback);
+const recordLessonSummary = withToolScope(rawRecordLessonSummary);
 
 describe('AI Invigilation Tools (aiTools.js)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  describe('fail-closed tool scoping', () => {
+    it('rejects tool invocations outside an authorized runWithToolScope context', async () => {
+      await expect(
+        rawRecordIrregularity({
+          studentUid: 's1',
+          studentEmail: 's1@school.edu',
+          title: 'Injection',
+          message: 'Cross-class attempt',
+          imageUrl: 'screenshots/CLASS_OTHER/s1/x.jpg',
+          classId: 'CLASS_OTHER',
+        })
+      ).rejects.toThrow(/outside an authorized runWithToolScope/);
+    });
+
+    it('blocks recordAudioAudit writes when scope disallows allowAudioAuditWrite', async () => {
+      const res = await runWithToolScope({ classId: 'CLASS_1', studentUid: 's1', allowAudioAuditWrite: false }, () =>
+        rawRecordAudioAudit({
+          classId: 'CLASS_1',
+          studentUid: 's1',
+          verdict: 'clean_exam',
+          speakerCount: 1,
+          summary: 'Spoofed',
+          transcript: 'Spoofed',
+        })
+      );
+      expect(res).toContain('Skipped saving teacher audio audit');
+      expect(mockSet).not.toHaveBeenCalled();
+    });
   });
 
   describe('recordAudioIrregularity', () => {

@@ -19,8 +19,15 @@ import { getAuth } from 'firebase-admin/auth';
 import { getFirestore, FieldValue } from 'firebase-admin/firestore';
 import fs from 'fs';
 import path from 'path';
+import { resolveExplicitProjectId } from './_projectGuard.mjs';
 
-const projectId = process.env.GCLOUD_PROJECT || process.env.GOOGLE_CLOUD_PROJECT || 'it114115-dev-2026';
+const ALLOWED_IMPORT_ROLES = new Set(['student', 'teacher']);
+
+const projectId = resolveExplicitProjectId({
+  allowProduction: true,
+  prodConfirmFlag: '--confirm-production',
+  usage: 'node admin/scripts/import_users.mjs --project=<projectId> [--confirm-production] (--file=<csv> | --emails=<list>) [--verify-email]',
+});
 
 try {
   initializeApp({ projectId });
@@ -83,9 +90,13 @@ async function importSingleUser({
   nickname = '',
   programme = '',
   studentClass = '',
-  classId = ''
+  classId = '',
+  verifyEmail = false,
 }) {
-  const finalRole = (role || 'student').toLowerCase();
+  const finalRole = String(role || '').trim().toLowerCase();
+  if (!ALLOWED_IMPORT_ROLES.has(finalRole)) {
+    throw new Error(`Invalid role "${role}" for ${email}. Allowed roles: student, teacher.`);
+  }
   const finalName = displayName || (nickname ? `${nickname} (${email.split('@')[0]})` : email.split('@')[0]);
 
   let userRecord;
@@ -94,17 +105,21 @@ async function importSingleUser({
   try {
     userRecord = await auth.getUserByEmail(email);
     console.log(`  ℹ️ Existing user found: ${email} (${userRecord.uid})`);
-    await auth.setCustomUserClaims(userRecord.uid, { role: finalRole });
-    await auth.updateUser(userRecord.uid, {
-      displayName: finalName,
-      emailVerified: true
-    });
+    const existingClaims = userRecord.customClaims || {};
+    if (existingClaims.role !== 'admin') {
+      await auth.setCustomUserClaims(userRecord.uid, { ...existingClaims, role: finalRole });
+    }
+    const updatePayload = { displayName: finalName };
+    if (verifyEmail) {
+      updatePayload.emailVerified = true;
+    }
+    await auth.updateUser(userRecord.uid, updatePayload);
   } catch (err) {
     if (err.code === 'auth/user-not-found') {
       userRecord = await auth.createUser({
         email,
         displayName: finalName,
-        emailVerified: true
+        emailVerified: Boolean(verifyEmail),
       });
       await auth.setCustomUserClaims(userRecord.uid, { role: finalRole });
       isNew = true;
@@ -170,12 +185,12 @@ async function importSingleUser({
       if (finalRole === 'teacher') {
         await classRef.update({
           teacherEmails: FieldValue.arrayUnion(email),
-          teachers: FieldValue.arrayUnion(userRecord.uid)
+          [`teachers.${userRecord.uid}`]: email,
         });
       } else {
         const updatePayload = {
           studentEmails: FieldValue.arrayUnion(email),
-          students: FieldValue.arrayUnion(userRecord.uid)
+          [`students.${userRecord.uid}`]: email,
         };
         if (displayName || nickname || programme || studentClass) {
           updatePayload[`studentProfiles.${email.toLowerCase()}`] = {
@@ -251,9 +266,10 @@ CSV Format Expected (passwordless accounts; users use Google Sign-In or Forgot P
   let updatedCount = 0;
   let failedCount = 0;
 
+  const verifyEmail = Boolean(args['verify-email']);
   for (const user of userList) {
     try {
-      const res = await importSingleUser(user);
+      const res = await importSingleUser({ ...user, verifyEmail });
       if (res.isNew) createdCount++;
       else updatedCount++;
     } catch (err) {

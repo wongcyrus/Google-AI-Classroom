@@ -41,12 +41,14 @@ resource "google_project_iam_member" "compute_run_invoker" {
   member  = "serviceAccount:${data.google_project.current.number}-compute@developer.gserviceaccount.com"
 }
 
-# Service Account Token Creator role for compute engine default service account
-# Required for Cloud Functions Gen 2 (running on Cloud Run) to sign V4 video playback URLs
-resource "google_project_iam_member" "compute_token_creator" {
-  project = var.project_id
-  role    = "roles/iam.serviceAccountTokenCreator"
-  member  = "serviceAccount:${data.google_project.current.number}-compute@developer.gserviceaccount.com"
+# Self-scoped Service Account Token Creator role on the Compute SA itself
+# (Allows signing V4 URLs and custom tokens without project-wide impersonation of all SAs)
+resource "google_service_account_iam_member" "compute_token_creator_self" {
+  service_account_id = "projects/${var.project_id}/serviceAccounts/${data.google_project.current.number}-compute@developer.gserviceaccount.com"
+  role               = "roles/iam.serviceAccountTokenCreator"
+  member             = "serviceAccount:${data.google_project.current.number}-compute@developer.gserviceaccount.com"
+
+  depends_on = [google_project_service.apis]
 }
 
 # Cloud Tasks Enqueuer role for compute engine default service account
@@ -64,11 +66,16 @@ resource "google_project_iam_member" "gcs_pubsub_publisher" {
   member  = "serviceAccount:${data.google_storage_project_service_account.gcs_account.email_address}"
 }
 
-# Service Account Token Creator for PubSub service account
-resource "google_project_iam_member" "pubsub_token_creator" {
-  project = var.project_id
-  role    = "roles/iam.serviceAccountTokenCreator"
-  member  = "serviceAccount:${google_project_service_identity.pubsub.email}"
+# Self-scoped Service Account Token Creator for PubSub service account (Eventarc OIDC push)
+resource "google_service_account_iam_member" "pubsub_token_creator_compute" {
+  service_account_id = "projects/${var.project_id}/serviceAccounts/${data.google_project.current.number}-compute@developer.gserviceaccount.com"
+  role               = "roles/iam.serviceAccountTokenCreator"
+  member             = "serviceAccount:${google_project_service_identity.pubsub.email}"
+
+  depends_on = [
+    google_project_service.apis,
+    google_project_service_identity.pubsub
+  ]
 }
 
 # Vertex AI Service Agent for Cloud Storage media access
@@ -80,34 +87,37 @@ resource "google_project_service_identity" "aiplatform" {
   depends_on = [google_project_service.apis]
 }
 
-resource "google_project_iam_member" "aiplatform_storage_viewer" {
-  project = var.project_id
-  role    = "roles/storage.objectViewer"
-  member  = "serviceAccount:${google_project_service_identity.aiplatform.email}"
+# Strictly bucket-scoped storage viewer for Vertex AI (media bucket ONLY — excludes gcf-v2-sources-* staging buckets)
+resource "google_storage_bucket_iam_member" "aiplatform_media_bucket_viewer" {
+  bucket = "${var.project_id}.firebasestorage.app"
+  role   = "roles/storage.objectViewer"
+  member = "serviceAccount:${google_project_service_identity.aiplatform.email}"
+
+  depends_on = [
+    null_resource.init_firebase_storage_default_bucket,
+    google_project_service_identity.aiplatform
+  ]
 }
 
 # Warm up Vertex AI regional service agents to guarantee immediate readiness on Day 0
 resource "null_resource" "warmup_vertex_ai_service_agents" {
   provisioner "local-exec" {
     command = <<-EOT
-      TOKEN=$(gcloud auth print-access-token 2>/dev/null || true)
-      if [ -n "$TOKEN" ]; then
-        curl -s -X POST "https://${var.region}-aiplatform.googleapis.com/v1/projects/${var.project_id}/locations/${var.region}/endpoints" \
-          -H "Authorization: Bearer $TOKEN" \
-          -H "Content-Type: application/json" \
-          -d '' >/dev/null 2>&1 || true
-        curl -s -X POST "https://us-central1-aiplatform.googleapis.com/v1/projects/${var.project_id}/locations/us-central1/endpoints" \
-          -H "Authorization: Bearer $TOKEN" \
-          -H "Content-Type: application/json" \
-          -d '' >/dev/null 2>&1 || true
-      fi
+      set -euo pipefail
+      TOKEN=$(gcloud auth print-access-token)
+      curl -s -X POST "https://${var.region}-aiplatform.googleapis.com/v1/projects/${var.project_id}/locations/${var.region}/endpoints" \
+        -H "Authorization: Bearer $TOKEN" \
+        -H "Content-Type: application/json" \
+        -d '' >/dev/null
+      curl -s -X POST "https://us-central1-aiplatform.googleapis.com/v1/projects/${var.project_id}/locations/us-central1/endpoints" \
+        -H "Authorization: Bearer $TOKEN" \
+        -H "Content-Type: application/json" \
+        -d '' >/dev/null
     EOT
   }
 
   depends_on = [
     google_project_service_identity.aiplatform,
-    google_project_iam_member.aiplatform_storage_viewer
+    google_storage_bucket_iam_member.aiplatform_media_bucket_viewer
   ]
 }
-
-

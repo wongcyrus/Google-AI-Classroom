@@ -3,9 +3,9 @@ import { getFirestore, FieldPath } from 'firebase-admin/firestore';
 import { CORS_ORIGINS, FUNCTION_REGION } from './config.js';
 import { generateWithResilience } from './analysisFlows.js';
 import { logJob } from './jobLogger.js';
-import { calculateCost, estimateCost } from './cost.js';
+import { calculateCost, estimateCost, assertAllowedAiModel } from './cost.js';
 import { checkQuota } from './quotaManagement.js';
-import { assertTeacherInClass, isTeacherRoleCaller } from './authHelpers.js';
+import { assertTeacherInClass } from './authHelpers.js';
 
 const db = getFirestore();
 
@@ -13,6 +13,7 @@ export const generateLabTaskPrompt = onCall(
   {
     region: FUNCTION_REGION,
     cors: CORS_ORIGINS,
+    enforceAppCheck: true,
     timeoutSeconds: 120,
     memory: '1GiB',
   },
@@ -33,13 +34,12 @@ export const generateLabTaskPrompt = onCall(
       throw new HttpsError('not-found', `Video analysis job with ID "${jobId}" was not found.`);
     }
 
-    const jobData = jobDoc.data();
-    const classId = jobData.classId || 'unknown_class';
-    if (classId && classId !== 'unknown_class') {
-      await assertTeacherInClass(request.auth, classId, db);
-    } else if (!isTeacherRoleCaller(request.auth)) {
-      throw new HttpsError('permission-denied', 'Only teachers assigned to this class can generate lab prompts.');
+    const jobData = jobDoc.data() || {};
+    const classId = typeof jobData.classId === 'string' ? jobData.classId.trim() : '';
+    if (!classId || classId === 'unknown_class') {
+      throw new HttpsError('failed-precondition', 'Video analysis job is missing a valid classId.');
     }
+    await assertTeacherInClass(request.auth, classId, db);
     const aiJobIds = jobData.aiJobIds || [];
 
     let completedJobs = [];
@@ -127,23 +127,21 @@ The generated prompt MUST strictly follow this Markdown structure:
 
 Return ONLY the clean Markdown prompt text. Do not wrap in markdown code fence blocks (\`\`\`markdown).`;
 
-    const preferredModel = model || 'gemini-3.8-flash';
-    if (classId && classId !== 'unknown_class') {
-      const estCost = estimateCost(metaPrompt, [], preferredModel);
-      const hasQuota = await checkQuota(classId, estCost);
-      if (!hasQuota) {
-        await logJob({
-          classId,
-          jobType: 'generateLabTaskPrompt',
-          status: 'blocked-by-quota',
-          promptText: metaPrompt.slice(0, 500),
-          mediaPaths: [],
-          cost: 0,
-          modelUsed: preferredModel,
-          masterJobId: jobId,
-        }).catch(() => {});
-        throw new HttpsError('resource-exhausted', `Monthly AI quota exceeded for class ${classId}.`);
-      }
+    const preferredModel = assertAllowedAiModel(model, 'gemini-3.8-flash');
+    const estCost = estimateCost(metaPrompt, [], preferredModel);
+    const hasQuota = await checkQuota(classId, estCost);
+    if (!hasQuota) {
+      await logJob({
+        classId,
+        jobType: 'generateLabTaskPrompt',
+        status: 'blocked-by-quota',
+        promptText: metaPrompt.slice(0, 500),
+        mediaPaths: [],
+        cost: 0,
+        modelUsed: preferredModel,
+        masterJobId: jobId,
+      }).catch(() => {});
+      throw new HttpsError('resource-exhausted', `Monthly AI quota exceeded for class ${classId}.`);
     }
     const generateConfig = {
       prompt: [{ text: metaPrompt }],
@@ -164,26 +162,24 @@ Return ONLY the clean Markdown prompt text. Do not wrap in markdown code fence b
 
     const usage = response?.usage || response?.usageMetadata || {};
     const cost = calculateCost(usage, modelUsed || preferredModel);
-    if (classId && classId !== 'unknown_class') {
-      try {
-        await logJob({
-          classId,
-          jobType: 'generateLabTaskPrompt',
-          status: 'completed',
-          promptText: metaPrompt,
-          mediaPaths: [],
-          usage: {
-            inputTokens: usage.inputTokens ?? usage.promptTokenCount ?? 0,
-            outputTokens: usage.outputTokens ?? usage.candidatesTokenCount ?? 0,
-          },
-          cost,
-          modelUsed: modelUsed || preferredModel,
-          result: generatedPrompt.trim().substring(0, 300),
-          masterJobId: jobId,
-        });
-      } catch (logErr) {
-        console.warn('[generateLabTaskPrompt] Failed to log AI job:', logErr);
-      }
+    try {
+      await logJob({
+        classId,
+        jobType: 'generateLabTaskPrompt',
+        status: 'completed',
+        promptText: metaPrompt,
+        mediaPaths: [],
+        usage: {
+          inputTokens: usage.inputTokens ?? usage.promptTokenCount ?? 0,
+          outputTokens: usage.outputTokens ?? usage.candidatesTokenCount ?? 0,
+        },
+        cost,
+        modelUsed: modelUsed || preferredModel,
+        result: generatedPrompt.trim().substring(0, 300),
+        masterJobId: jobId,
+      });
+    } catch (logErr) {
+      console.warn('[generateLabTaskPrompt] Failed to log AI job:', logErr);
     }
 
     return {

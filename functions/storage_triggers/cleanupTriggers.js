@@ -119,11 +119,12 @@ export const onScreenshotDocDeleted = onDocumentDeleted({
 
   const imagePath = docData.imagePath || docData.storagePath;
   const classId = docData.classId;
-  if (!imagePath) {
-    logger.info(`Screenshot doc ${event.params.screenshotId} deleted but had no imagePath.`);
+  const studentUid = docData.studentUid;
+  if (!imagePath || !classId || !studentUid) {
+    logger.warn(`[Security] Skipping Storage delete on screenshot doc ${event.params.screenshotId}: missing imagePath, classId, or studentUid.`);
     return;
   }
-  const allowedPrefixes = classId ? [`screenshots/${classId}/`] : ['screenshots/'];
+  const allowedPrefixes = [`screenshots/${classId}/${studentUid}/`];
   if (!isSafeScopedDeletePath(imagePath, allowedPrefixes)) {
     logger.warn(`[Security] Blocked cross-scope Storage delete on screenshot doc ${event.params.screenshotId}: ${imagePath}`);
     return;
@@ -152,13 +153,13 @@ export const onAudioDocDeleted = onDocumentDeleted({
 
   const audioPath = docData.audioPath || docData.storagePath;
   const classId = docData.classId;
-  if (!audioPath) {
-    logger.info(`Audio doc ${event.params.audioId} deleted but had no audioPath.`);
+  const studentUid = docData.studentUid;
+  if (!audioPath || !classId || !studentUid) {
+    logger.warn(`[Security] Skipping Storage delete on audio doc ${event.params.audioId}: missing audioPath, classId, or studentUid.`);
     return;
   }
-  const allowedPrefixes = classId
-    ? [`audio/${classId}/`, `irregularities/${classId}/`]
-    : ['audio/', 'irregularities/'];
+  // Strictly scope to student's own audio folder (never allow audio doc deletion to delete irregularities/ evidence!)
+  const allowedPrefixes = [`audio/${classId}/${studentUid}/`];
   if (!isSafeScopedDeletePath(audioPath, allowedPrefixes)) {
     logger.warn(`[Security] Blocked cross-scope Storage delete on audio doc ${event.params.audioId}: ${audioPath}`);
     return;
@@ -396,10 +397,24 @@ export const onClassRetentionUpdated = onDocumentUpdated({
   const afterData = event.data?.after?.data();
   if (!beforeData || !afterData) return;
 
-  const oldScreenshotDays = beforeData.retentionDays || 30;
-  const newScreenshotDays = afterData.retentionDays || 30;
-  const oldVideoDays = beforeData.videoRetentionDays || 90;
-  const newVideoDays = afterData.videoRetentionDays || 90;
+  const parseRetentionDays = (val, fallback) => {
+    const n = Number(val);
+    if (!Number.isFinite(n) || n < 1 || n > 3650) return fallback;
+    return Math.round(n);
+  };
+  const oldScreenshotDays = parseRetentionDays(beforeData.retentionDays, 30);
+  const newScreenshotDays = parseRetentionDays(afterData.retentionDays, 30);
+  const oldVideoDays = parseRetentionDays(beforeData.videoRetentionDays, 90);
+  const newVideoDays = parseRetentionDays(afterData.videoRetentionDays, 90);
+  // Fail closed: reject negative or invalid retention updates rather than wiping class history
+  if (afterData.retentionDays !== undefined && (!Number.isFinite(Number(afterData.retentionDays)) || Number(afterData.retentionDays) < 1)) {
+    logger.warn(`[Security] Ignored invalid retentionDays (${afterData.retentionDays}) on class ${event.params.classId}`);
+    return;
+  }
+  if (afterData.videoRetentionDays !== undefined && (!Number.isFinite(Number(afterData.videoRetentionDays)) || Number(afterData.videoRetentionDays) < 1)) {
+    logger.warn(`[Security] Ignored invalid videoRetentionDays (${afterData.videoRetentionDays}) on class ${event.params.classId}`);
+    return;
+  }
 
   const classId = event.params.classId;
   const now = Date.now();
@@ -556,11 +571,11 @@ export const onVideoJobDocDeleted = onDocumentDeleted({
 
   const videoPath = docData.videoPath || docData.resultVideoPath;
   const classId = docData.classId;
-  if (!videoPath) {
-    logger.info(`VideoJob doc ${event.params.jobId} deleted but had no videoPath.`);
+  if (!videoPath || !classId) {
+    logger.warn(`[Security] Skipping Storage delete on videoJob doc ${event.params.jobId}: missing videoPath or classId.`);
     return;
   }
-  const allowedPrefixes = classId ? [`videos/${classId}/`] : ['videos/'];
+  const allowedPrefixes = [`videos/${classId}/`];
   if (!isSafeScopedDeletePath(videoPath, allowedPrefixes)) {
     logger.warn(`[Security] Blocked cross-scope Storage delete on videoJob doc ${event.params.jobId}: ${videoPath}`);
     return;
@@ -589,11 +604,11 @@ export const onZipJobDocDeleted = onDocumentDeleted({
 
   const zipPath = docData.zipPath || docData.destinationPath;
   const classId = docData.classId;
-  if (!zipPath) {
-    logger.info(`ZipJob doc ${event.params.jobId} deleted but had no zipPath.`);
+  if (!zipPath || !classId) {
+    logger.warn(`[Security] Skipping Storage delete on zipJob doc ${event.params.jobId}: missing zipPath or classId.`);
     return;
   }
-  const allowedPrefixes = classId ? [`zips/${classId}/`] : ['zips/'];
+  const allowedPrefixes = [`zips/${classId}/`];
   if (!isSafeScopedDeletePath(zipPath, allowedPrefixes)) {
     logger.warn(`[Security] Blocked cross-scope Storage delete on zipJob doc ${event.params.jobId}: ${zipPath}`);
     return;

@@ -3,9 +3,22 @@ import { getStorage } from "firebase-admin/storage";
 import { getFirestore } from "firebase-admin/firestore";
 import { ensureIndexedLectureVideo } from "../ai_flows/processLectureSubtitles.js";
 
+const argv = process.argv.slice(2);
+const targetProject = argv.find((a) => !a.startsWith('-'));
+if (!targetProject || !/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(targetProject)) {
+  console.error('❌ ERROR: Explicit target project ID required (no hardcoded prod fallback).');
+  console.error('   Usage: node functions/scripts/index_all_recordings.mjs <projectId> [--confirm-production]');
+  process.exit(1);
+}
+const isProd = targetProject === 'it114115-2627' || (!targetProject.includes('dev') && !targetProject.includes('test'));
+if (isProd && !argv.includes('--confirm-production')) {
+  console.error(`🛑 PRODUCTION SAFETY LOCK: '${targetProject}' is PRODUCTION. Pass --confirm-production to proceed.`);
+  process.exit(1);
+}
+
 initializeApp({
-  projectId: "it114115-2627",
-  storageBucket: "it114115-2627.firebasestorage.app",
+  projectId: targetProject,
+  storageBucket: `${targetProject}.firebasestorage.app`,
 });
 
 const bucket = getStorage().bucket();

@@ -28,6 +28,7 @@ export function parseDateTime(time, timeZone = 'UTC') {
 export const getAttendanceData = onCall({
   region: FUNCTION_REGION,
   cors: CORS_ORIGINS,
+  enforceAppCheck: true,
   memory: '512MiB',
   timeoutSeconds: 300,
 }, async (request) => {
@@ -99,6 +100,10 @@ export const getAttendanceData = onCall({
 
   if (lessonDurationInMinutes <= 0) {
     return { attendanceData: [] };
+  }
+  // Prevent OOM / Firestore fan-out DoS from arbitrary multi-year date ranges
+  if (lessonDurationInMinutes > 720) {
+    throw new HttpsError('invalid-argument', 'Lesson duration cannot exceed 12 hours (720 minutes).');
   }
 
   const crypto = await import('crypto');
@@ -285,6 +290,7 @@ export const getAttendanceData = onCall({
     });
   }
 
+  let reconciliationQueryFailed = false;
   // Query Bingo challenge records within lesson window to overlay distinct presence & accuracy statuses:
   // 3 = Bingo Correct (Emerald Green), 4 = Bingo Incorrect (Amber Yellow), 2 = Bingo Timeout (Bright Orange)
   try {
@@ -326,6 +332,7 @@ export const getAttendanceData = onCall({
       });
     }
   } catch (bingoErr) {
+    reconciliationQueryFailed = true;
     console.warn('[getAttendanceData] Error querying bingoRecords for attendance overlay:', bingoErr);
   }
 
@@ -366,6 +373,7 @@ export const getAttendanceData = onCall({
       }
     });
   } catch (adjErr) {
+    reconciliationQueryFailed = true;
     console.warn('Error querying attendanceAdjustments:', adjErr);
   }
 
@@ -423,12 +431,14 @@ export const getAttendanceData = onCall({
       }
     });
 
-    if (Object.keys(studentsPayload).length > 0) {
+    if (!reconciliationQueryFailed && Object.keys(studentsPayload).length > 0) {
       await lessonRef.set({
         startTime: lessonStartTime,
         endTime: lessonEndTime,
         students: studentsPayload
       }, { merge: true });
+    } else if (reconciliationQueryFailed) {
+      console.warn('[getAttendanceData] Skipped persisting lesson attendance because bingo/adjustment reconciliation failed (fail-closed).');
     }
   } catch (error) {
     console.error('Error persisting attendance data:', error);
@@ -457,6 +467,7 @@ function serializeTimestampValue(val) {
 export const getStudentLessons = onCall({
   region: FUNCTION_REGION,
   cors: CORS_ORIGINS,
+  enforceAppCheck: true,
   memory: '256MiB',
   timeoutSeconds: 60,
 }, async (request) => {

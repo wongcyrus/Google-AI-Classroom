@@ -2,7 +2,7 @@ import { initializeApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { getStorage } from 'firebase-admin/storage';
 import { getAuth } from 'firebase-admin/auth';
-import { execSync } from 'child_process';
+import { execFileSync } from 'child_process';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
@@ -20,6 +20,11 @@ if (!explicitProjectArg) {
 }
 
 const projectId = explicitProjectArg.trim();
+
+if (!/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(projectId)) {
+  console.error(`\n🛑 INVALID PROJECT ID: '${projectId}' does not match valid GCP project ID format.\n`);
+  process.exit(1);
+}
 
 // 2. Prevent targeting runner / CI / default system projects
 const BLOCKED_PATTERNS = ['pytest', 'runner', 'default', 'cloudbuild'];
@@ -195,7 +200,7 @@ async function reseedData() {
   console.log(`\n🌱 4. Re-seeding Initial Data & Prompts...`);
   try {
     const seedScript = path.join(__dirname, 'seed_initial_data.mjs');
-    execSync(`node "${seedScript}" "${projectId}"`, {
+    execFileSync(process.execPath, [seedScript, projectId], {
       stdio: 'inherit',
       env: {
         ...process.env,

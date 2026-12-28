@@ -154,6 +154,7 @@ vi.mock('./jobLogger.js', () => ({
 }));
 
 vi.mock('./cost.js', () => ({
+  assertAllowedAiModel: vi.fn((m, fallback = 'gemini-3.5-flash-lite') => m || fallback),
   calculateCost: vi.fn(() => 0.042),
   estimateCost: vi.fn(() => 0.01),
   extractUsageTokens: vi.fn((res) => {
@@ -693,13 +694,13 @@ describe('processLectureSubtitles Callable Cloud Function Handler', () => {
     // 3. sttPrompt doc
     mockDocGet.mockResolvedValueOnce({
       exists: true,
-      data: () => ({ name: 'Custom Technical STT', promptText: 'Transcribe technical terms verbatim.' }),
+      data: () => ({ name: 'Custom Technical STT', promptText: 'Transcribe technical terms verbatim.', owner: 'teacher_1', accessLevel: 'private' }),
     });
 
     // 4. translationPrompt doc
     mockDocGet.mockResolvedValueOnce({
       exists: true,
-      data: () => ({ name: 'Cantonese Colloquial', promptText: 'Translate into idiomatic Cantonese.' }),
+      data: () => ({ name: 'Cantonese Colloquial', promptText: 'Translate into idiomatic Cantonese.', owner: 'teacher_1', accessLevel: 'private' }),
     });
 
     mockExists.mockResolvedValue([true]);

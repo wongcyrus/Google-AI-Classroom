@@ -31,38 +31,61 @@ function resolveClassAndMetaRefs(classId) {
 
 /**
  * Checks if a class has enough quota for an estimated cost.
+ * Fail-closed: returns false when classId is missing, class does not exist,
+ * aiQuota is missing/invalid, or Firestore lookup fails.
  * @param {string} classId - The ID of the class.
  * @param {number} estimatedCost - The estimated cost of the job.
  * @returns {Promise<boolean>} True if the class has enough quota, false otherwise.
  */
 export async function checkQuota(classId, estimatedCost) {
-  if (!classId) {
-    console.warn('checkQuota called without a classId.');
+  if (!classId || typeof classId !== 'string' || classId === 'unknown_class') {
+    console.warn('checkQuota called without a valid classId (fail-closed).');
     return false;
   }
-  const { classDocRef, aiMetaRef } = resolveClassAndMetaRefs(classId);
 
-  const [classDoc, aiMetaDoc] = await Promise.all([
-    typeof classDocRef?.get === 'function' ? classDocRef.get() : Promise.resolve(null),
-    typeof aiMetaRef?.get === 'function' ? aiMetaRef.get() : Promise.resolve(null),
-  ]);
+  const normalizedEstimate = Number(estimatedCost);
+  if (!Number.isFinite(normalizedEstimate) || normalizedEstimate < 0) {
+    console.warn(`checkQuota called with invalid estimatedCost (${estimatedCost}) for class ${classId} (fail-closed).`);
+    return false;
+  }
 
-  let quota = 10; // Default quota
-  let usedQuota = 0;
+  try {
+    const { classDocRef, aiMetaRef } = resolveClassAndMetaRefs(classId);
 
-  if (classDoc?.exists) {
+    const [classDoc, aiMetaDoc] = await Promise.all([
+      typeof classDocRef?.get === 'function' ? classDocRef.get() : Promise.resolve(null),
+      typeof aiMetaRef?.get === 'function' ? aiMetaRef.get() : Promise.resolve(null),
+    ]);
+
+    if (!classDoc?.exists) {
+      console.warn(`Class document not found for classId: ${classId}. Failing closed (quota denied).`);
+      return false;
+    }
+
+    const DEFAULT_CLASS_AI_QUOTA = 10;
     const data = typeof classDoc.data === 'function' ? classDoc.data() : classDoc.data;
-    quota = data?.aiQuota !== undefined ? data.aiQuota : 10;
-  } else {
-    console.warn(`Class document not found for classId: ${classId}. Using default quota of $10.`);
-  }
+    const rawQuota = data?.aiQuota;
+    // Newly created classes omit aiQuota (non-admin teachers cannot write aiQuota in firestore.rules),
+    // so an existing class with undefined aiQuota receives the server-controlled $10 default cap.
+    // Non-existent classes always fail closed above, and explicit invalid/<=0 quotas fail closed here.
+    const quota = rawQuota === undefined
+      ? DEFAULT_CLASS_AI_QUOTA
+      : (typeof rawQuota === 'number' && Number.isFinite(rawQuota) ? rawQuota : 0);
+    if (quota <= 0) {
+      return false;
+    }
 
-  if (aiMetaDoc?.exists) {
-    const metaData = typeof aiMetaDoc.data === 'function' ? aiMetaDoc.data() : aiMetaDoc.data;
-    usedQuota = metaData?.aiUsedQuota || 0;
-  }
+    let usedQuota = 0;
+    if (aiMetaDoc?.exists) {
+      const metaData = typeof aiMetaDoc.data === 'function' ? aiMetaDoc.data() : aiMetaDoc.data;
+      usedQuota = Number(metaData?.aiUsedQuota) || 0;
+    }
 
-  return (usedQuota + estimatedCost) <= quota;
+    return (usedQuota + normalizedEstimate) <= quota;
+  } catch (error) {
+    console.error(`checkQuota failed for class ${classId} (fail-closed):`, error);
+    return false;
+  }
 }
 
 /**
@@ -80,9 +103,5 @@ export async function updateUsage(classId, cost) {
     return;
   }
 
-  try {
-    await aiMetaRef.set({ aiUsedQuota: FieldValue.increment(cost) }, { merge: true });
-  } catch (error) {
-    console.error(`Failed to update AI usage for class ${classId}:`, error);
-  }
+  await aiMetaRef.set({ aiUsedQuota: FieldValue.increment(cost) }, { merge: true });
 }

@@ -43,6 +43,22 @@ export const toMs = (ts) => {
  * Core business logic to slice a student's attempt clip from an existing class MP4
  * and write Firestore attempt/submission docs + videoJobs doc.
  */
+const SAFE_ID_REGEX = /^[A-Za-z0-9_-]{1,128}$/;
+
+function assertScopedClassVideoPath(rawPath, classId) {
+  if (typeof rawPath !== 'string' || !rawPath.trim()) {
+    throw new HttpsError('invalid-argument', 'Missing source class video path.');
+  }
+  const clean = rawPath.trim().replace(/^\/+/, '');
+  if (clean.includes('..') || clean.includes('\\') || clean.includes('\0') || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(clean)) {
+    throw new HttpsError('permission-denied', 'Invalid characters or traversal in source video path.');
+  }
+  if (!clean.startsWith(`videos/${classId}/`)) {
+    throw new HttpsError('permission-denied', `Cross-class video path blocked: ${rawPath}`);
+  }
+  return clean;
+}
+
 export async function sliceStudentClassVideo({
   classId,
   taskId,
@@ -55,19 +71,29 @@ export async function sliceStudentClassVideo({
   bucket,
   dbInstance,
 }) {
+  if (!SAFE_ID_REGEX.test(String(classId || '')) || !SAFE_ID_REGEX.test(String(taskId || '')) || !SAFE_ID_REGEX.test(String(studentUid || ''))) {
+    throw new HttpsError('invalid-argument', 'Invalid classId, taskId, or studentUid.');
+  }
+  const safeAttemptNumber = Number(attemptNumber);
+  if (!Number.isInteger(safeAttemptNumber) || safeAttemptNumber < 1 || safeAttemptNumber > 100) {
+    throw new HttpsError('invalid-argument', 'attemptNumber must be an integer between 1 and 100.');
+  }
+  const safeSourceJobId = String(sourceJob?.id || 'src').replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 80);
+  const scopedSourceVideoPath = assertScopedClassVideoPath(sourceJob?.videoPath, classId);
+
   ensureFfmpegPath();
   const firestore = dbInstance || getDb();
   const storageBucket = bucket || getStorageBucket();
 
-  const tempSourcePath = path.join(os.tmpdir(), `source_${sourceJob.id}_${Date.now()}.mp4`);
-  const tempClipPath = path.join(os.tmpdir(), `clip_${taskId}_${studentUid}_att${attemptNumber}_${Date.now()}.mp4`);
+  const tempSourcePath = path.join(os.tmpdir(), `source_${safeSourceJobId}_${Date.now()}.mp4`);
+  const tempClipPath = path.join(os.tmpdir(), `clip_${taskId}_${studentUid}_att${safeAttemptNumber}_${Date.now()}.mp4`);
 
   try {
-    // 1. Download source class video from Cloud Storage
-    const sourceFile = storageBucket.file(sourceJob.videoPath);
+    // 1. Download strictly class-scoped source class video from Cloud Storage
+    const sourceFile = storageBucket.file(scopedSourceVideoPath);
     const [exists] = await sourceFile.exists();
     if (!exists) {
-      throw new Error(`Source class video ${sourceJob.videoPath} does not exist in storage.`);
+      throw new Error(`Source class video ${scopedSourceVideoPath} does not exist in storage.`);
     }
 
     await sourceFile.download({ destination: tempSourcePath });
@@ -287,8 +313,12 @@ export async function executeExtractRetroactiveTaskSubmissions({
     throw new HttpsError('unauthenticated', 'User must be authenticated.');
   }
 
-  if (!classId || !taskId) {
-    throw new HttpsError('invalid-argument', 'Missing required parameters: classId, taskId');
+  if (!classId || !taskId || !SAFE_ID_REGEX.test(String(classId)) || !SAFE_ID_REGEX.test(String(taskId))) {
+    throw new HttpsError('invalid-argument', 'Missing or invalid required parameters: classId, taskId');
+  }
+  const safeAttemptNum = Number(attemptNumber);
+  if (!Number.isInteger(safeAttemptNum) || safeAttemptNum < 1 || safeAttemptNum > 100) {
+    throw new HttpsError('invalid-argument', 'attemptNumber must be an integer between 1 and 100.');
   }
 
   // 1. Fetch Class and Task Documents
@@ -486,6 +516,7 @@ export const extractRetroactiveTaskSubmissions = onCall(
   {
     region: FUNCTION_REGION,
     cors: CORS_ORIGINS,
+    enforceAppCheck: true,
     memory: '4GiB',
     timeoutSeconds: 540,
   },

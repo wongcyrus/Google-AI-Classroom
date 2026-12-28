@@ -6,6 +6,7 @@ import { getFunctions } from 'firebase-admin/functions';
 import { CORS_ORIGINS, FUNCTION_REGION } from './config.js';
 import { formatInTimeZone } from 'date-fns-tz';
 import { resolveVideoDetails } from './processVideoAnalysisJob.js';
+import { assertScopedStoragePath } from './storagePathUtils.js';
 import { isAdminCaller, isTeacherInClassData } from './authHelpers.js';
 
 const db = getFirestore();
@@ -26,7 +27,7 @@ function getISOString(date) {
   return null;
 }
 
-export const retryVideoAnalysisJob = onCall({ region: FUNCTION_REGION, cors: CORS_ORIGINS, cpu: 2, memory: '8GiB', timeoutSeconds: 3600 }, async (request) => {
+export const retryVideoAnalysisJob = onCall({ region: FUNCTION_REGION, cors: CORS_ORIGINS, enforceAppCheck: true, cpu: 2, memory: '8GiB', timeoutSeconds: 3600 }, async (request) => {
     if (!request.auth) {
         throw new HttpsError('unauthenticated', 'The function must be called while authenticated.');
     }
@@ -53,15 +54,23 @@ export const retryVideoAnalysisJob = onCall({ region: FUNCTION_REGION, cors: COR
     }
 
     const bucketName = storage.bucket().name;
-    const rawFailed = jobData.failedVideos || [];
-    let videosToAnalyze = rawFailed.map(v => {
+    const scopeVideoToClass = (v) => {
         const { relativePath } = resolveVideoDetails(v, bucketName);
-        return {
-            ...v,
-            videoPath: relativePath,
-            path: relativePath,
-        };
-    }).filter(v => v.videoPath);
+        if (!relativePath || !jobData.classId) return null;
+        try {
+            const scoped = assertScopedStoragePath(relativePath, [`videos/${jobData.classId}/`], { bucketName });
+            return {
+                ...v,
+                videoPath: scoped,
+                path: scoped,
+            };
+        } catch {
+            return null;
+        }
+    };
+
+    const rawFailed = jobData.failedVideos || [];
+    let videosToAnalyze = rawFailed.map(scopeVideoToClass).filter(Boolean);
 
     // Fallback for legacy jobs or when failedVideos had invalid entries
     if (videosToAnalyze.length === 0) {
@@ -71,17 +80,13 @@ export const retryVideoAnalysisJob = onCall({ region: FUNCTION_REGION, cors: COR
                 const job = doc.data();
                 const url = (job.mediaPaths && job.mediaPaths[0]) || job.videoPath || job.path;
                 if (!url) return null;
-
-                const { relativePath } = resolveVideoDetails({ videoPath: url }, bucketName);
-                if (!relativePath) return null;
-
-                return {
+                const scoped = scopeVideoToClass({
                     studentUid: job.studentUid,
                     studentEmail: job.studentEmail,
-                    videoPath: relativePath,
-                    path: relativePath,
-                };
-            }).filter(v => v && v.videoPath && v.studentUid);
+                    videoPath: url,
+                });
+                return scoped && scoped.studentUid ? scoped : null;
+            }).filter(Boolean);
         }
     }
 
@@ -100,15 +105,8 @@ export const retryVideoAnalysisJob = onCall({ region: FUNCTION_REGION, cors: COR
             });
         }
         videosToAnalyze = jobData.videos
-            .map(v => {
-                const { relativePath } = resolveVideoDetails(v, bucketName);
-                return {
-                    ...v,
-                    videoPath: relativePath,
-                    path: relativePath,
-                };
-            })
-            .filter(v => v.videoPath && !completedPaths.has(v.videoPath));
+            .map(scopeVideoToClass)
+            .filter(v => v && v.videoPath && !completedPaths.has(v.videoPath));
     }
 
     const seenVideoPaths = new Set();

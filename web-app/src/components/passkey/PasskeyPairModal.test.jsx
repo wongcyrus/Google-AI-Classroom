@@ -130,7 +130,7 @@ describe('PasskeyPairModal Component', () => {
     expect(screen.queryByText(/Please ask your course instructor/i)).not.toBeInTheDocument();
   });
 
-  it('renders unlink button for whitelisted testing accounts', async () => {
+  it('hides unlink button by default when account is not in env-configured passkey whitelist', async () => {
     mockRequestToken.mockResolvedValueOnce({
       data: { tokenId: 'token-white-123' },
     });
@@ -156,8 +156,8 @@ describe('PasskeyPairModal Component', () => {
     });
 
     expect(screen.getByText('Passkey Registered!')).toBeInTheDocument();
-    expect(screen.getByText(/🔄 Unlink \/ Switch Phone/i)).toBeInTheDocument();
-    expect(screen.queryByText(/Please ask your course instructor/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/🔄 Unlink \/ Switch Phone/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/Please ask your course instructor/i)).toBeInTheDocument();
   });
 
   it('renders direct mobile registration UI without QR code when on mobile device', async () => {

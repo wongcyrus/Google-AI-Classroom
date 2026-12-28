@@ -47,6 +47,15 @@ const FRAMERATE_OPTIONS = [
   { interval: 1000, label: '1.0s / 1 FPS', desc: 'Smooth lecture delivery' },
 ];
 
+function generateSecureBroadcastPin() {
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    const arr = new Uint32Array(1);
+    crypto.getRandomValues(arr);
+    return String(1000 + (arr[0] % 9000));
+  }
+  throw new Error('Cryptographically secure random generator is unavailable.');
+}
+
 const AVAILABLE_LANGUAGES = [
   { code: 'zh-Hant', label: 'Traditional Chinese (繁體中文)' },
   { code: 'en', label: 'English' },
@@ -164,26 +173,11 @@ export default function TeacherScreenBroadcastModal({
     }
   };
 
-  // Public presentation mode with 4-digit PIN (persisted per class so pre-shared links keep the same PIN)
-  const [isPublicMode, setIsPublicMode] = useState(() => {
-    if (isPublicBroadcast) return true;
-    if (classId) {
-      try {
-        const saved = JSON.parse(localStorage.getItem(`gemini_public_broadcast_${classId}`) || 'null');
-        if (saved && typeof saved.isPublic === 'boolean') return saved.isPublic;
-      } catch {}
-    }
-    return Boolean(isPublicBroadcast);
-  });
+  // Public presentation mode with 4-digit PIN (PIN synced via teacher-only Firestore secret doc, never localStorage)
+  const [isPublicMode, setIsPublicMode] = useState(() => Boolean(isPublicBroadcast));
   const [sessionPin, setSessionPin] = useState(() => {
     if (publicPin) return String(publicPin);
-    if (classId) {
-      try {
-        const saved = JSON.parse(localStorage.getItem(`gemini_public_broadcast_${classId}`) || 'null');
-        if (saved?.publicPin) return String(saved.publicPin);
-      } catch {}
-    }
-    return String(Math.floor(1000 + Math.random() * 9000));
+    return generateSecureBroadcastPin();
   });
   const [showQrModal, setShowQrModal] = useState(false);
   const qrPopupRef = useRef(null);
@@ -1432,7 +1426,7 @@ export default function TeacherScreenBroadcastModal({
                           className="secondary-btn"
                           onClick={() => {
                             userChangedPinRef.current = true;
-                            setSessionPin(String(Math.floor(1000 + Math.random() * 9000)));
+                            setSessionPin(generateSecureBroadcastPin());
                           }}
                           style={{ padding: '4px 8px', fontSize: '0.75rem' }}
                           title="Generate new random 4-digit PIN"

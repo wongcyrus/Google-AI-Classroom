@@ -180,7 +180,7 @@ describe('getStudentVideoPlaybackUrl Logic', () => {
   describe('executeGetStudentVideoPlaybackUrl Handler', () => {
     const createMockDb = ({
       jobDocExists = true,
-      jobData = { studentUid: 'student-1', classId: 'CLASS-1', videoPath: 'videos/test.mp4' },
+      jobData = { studentUid: 'student-1', classId: 'CLASS-1', videoPath: 'videos/CLASS-1/test.mp4' },
       classDocExists = true,
       classData = { studentRecordingsPolicy: 'always_enabled', examPeriods: [] },
     } = {}) => ({
@@ -273,7 +273,7 @@ describe('getStudentVideoPlaybackUrl Logic', () => {
           studentUid: 'student-1',
           classId: 'CLASS-1',
           isExam: true,
-          videoPath: 'videos/exam.mp4',
+          videoPath: 'videos/CLASS-1/exam.mp4',
           duration: 120,
           size: 5000000,
         },
@@ -284,7 +284,7 @@ describe('getStudentVideoPlaybackUrl Logic', () => {
         { db, storage }
       );
       expect(result.url).toBe('https://signed-url.example.com/video.mp4');
-      expect(result.videoPath).toBe('videos/exam.mp4');
+      expect(result.videoPath).toBe('videos/CLASS-1/exam.mp4');
       expect(result.duration).toBe(120);
     });
 
@@ -321,7 +321,7 @@ describe('getStudentVideoPlaybackUrl Logic', () => {
 
     it('throws not-found error when video file does not exist in storage', async () => {
       const db = createMockDb({
-        jobData: { studentUid: 'student-1', classId: 'CLASS-1', videoPath: 'videos/missing.mp4' },
+        jobData: { studentUid: 'student-1', classId: 'CLASS-1', videoPath: 'videos/CLASS-1/missing.mp4' },
       });
       const storage = createMockStorage({ fileExists: false });
       await expect(
@@ -337,7 +337,7 @@ describe('getStudentVideoPlaybackUrl Logic', () => {
         jobData: {
           studentUid: 'student-1',
           classId: 'CLASS-1',
-          videoPath: 'videos/student-1.mp4',
+          videoPath: 'videos/CLASS-1/student-1.mp4',
           duration: 300,
           size: 15000000,
         },
@@ -348,25 +348,43 @@ describe('getStudentVideoPlaybackUrl Logic', () => {
         { db, storage }
       );
       expect(result.url).toBe('https://storage.googleapis.com/v4-signed-link');
-      expect(result.videoPath).toBe('videos/student-1.mp4');
+      expect(result.videoPath).toBe('videos/CLASS-1/student-1.mp4');
       expect(result.duration).toBe(300);
       expect(result.size).toBe(15000000);
     });
 
-    it('falls back to getDownloadURL when getSignedUrl fails', async () => {
+    it('fails closed without falling back to permanent getDownloadURL when getSignedUrl fails', async () => {
       const db = createMockDb({
         jobData: {
           studentUid: 'student-1',
           classId: 'CLASS-1',
-          videoPath: 'videos/student-1.mp4',
+          videoPath: 'videos/CLASS-1/student-1.mp4',
         },
       });
       const storage = createMockStorage({ signError: new Error('signBlob unavailable') });
-      const result = await executeGetStudentVideoPlaybackUrl(
-        { auth: { uid: 'student-1', token: { role: 'student', email_verified: true } }, data: { jobId: 'job-1' } },
-        { db, storage }
-      );
-      expect(result.url).toBe('https://fallback.storage.url/video.mp4');
+      await expect(
+        executeGetStudentVideoPlaybackUrl(
+          { auth: { uid: 'student-1', token: { role: 'student', email_verified: true } }, data: { jobId: 'job-1' } },
+          { db, storage }
+        )
+      ).rejects.toThrow(/Could not generate a time-limited playback URL/);
+    });
+
+    it('rejects out-of-scope cross-class videoPath on videoJobs document', async () => {
+      const db = createMockDb({
+        jobData: {
+          studentUid: 'student-1',
+          classId: 'CLASS-1',
+          videoPath: 'videos/OTHER_CLASS/secret.mp4',
+        },
+      });
+      const storage = createMockStorage();
+      await expect(
+        executeGetStudentVideoPlaybackUrl(
+          { auth: { uid: 'student-1', token: { role: 'student', email_verified: true } }, data: { jobId: 'job-1' } },
+          { db, storage }
+        )
+      ).rejects.toThrow(/outside the authorized class\/student scope/);
     });
 
     it('invokes getStudentVideoPlaybackUrl onCall wrapper', async () => {

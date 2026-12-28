@@ -124,13 +124,14 @@ export function isClassSessionActive(classData, now = new Date()) {
     }
   }
 
-  // Case 2: Manual / unscheduled class
+  // Case 2: Manual / unscheduled class (fail closed if captureStartedAt is missing or invalid)
   if (isCapturing) {
-    if (captureStartedAt) {
-      const startedMillis = captureStartedAt.toMillis ? captureStartedAt.toMillis() : new Date(captureStartedAt).getTime();
-      if ((now.getTime() - startedMillis) > 3 * 60 * 60 * 1000) {
-        return false;
-      }
+    if (!captureStartedAt) {
+      return false;
+    }
+    const startedMillis = captureStartedAt.toMillis ? captureStartedAt.toMillis() : new Date(captureStartedAt).getTime();
+    if (Number.isNaN(startedMillis) || (now.getTime() - startedMillis) > 3 * 60 * 60 * 1000) {
+      return false;
     }
     return true;
   }
@@ -351,7 +352,7 @@ export const handlePostLessonMediaConsolidation = onSchedule(videoCombinationOpt
           const tz = schedule?.timeZone || 'UTC';
           const activityTs = sessionData.lastActiveAt || sessionData.frameUpdatedAt || sessionData.startedAt;
           const activityMs = activityTs ? parsePeriodDateMs(activityTs, tz) : NaN;
-          if (isNaN(activityMs) || (now.getTime() - activityMs) <= 10 * 60 * 1000) {
+          if (!Number.isNaN(activityMs) && (now.getTime() - activityMs) <= 10 * 60 * 1000) {
             isOvertimeOrBroadcasting = true;
           }
         }
@@ -420,7 +421,9 @@ export const handlePostLessonMediaConsolidation = onSchedule(videoCombinationOpt
                 }
               }
             } catch (slotErr) {
-              logger.warn(`Error querying existing videoJobs for class '${classId}':`, slotErr);
+              // Fail closed: abort batch creation on query error so duplicate 8GiB videoJobs are not spawned
+              logger.error(`Error querying existing videoJobs for class '${classId}' (aborting slot batch):`, slotErr);
+              return;
             }
 
             if (slotHasOpaqueDocs) {
@@ -865,8 +868,8 @@ export const syncGeminiPricing = onSchedule({
         const res = await fetch(`https://cloudbilling.googleapis.com/v1/services/${VERTEX_SERVICE_ID}/skus?key=${apiKey}`);
         if (res.ok) {
           const data = await res.json();
-          logger.info(`Successfully fetched ${data.skus?.length || 0} SKUs from Cloud Billing Catalog API.`);
-          pricingData.source = 'cloud_billing_catalog_api';
+          logger.info(`Fetched ${data.skus?.length || 0} Vertex AI SKUs from Cloud Billing Catalog API (using verified baseline model rates).`);
+          pricingData.source = 'baseline_vertex_and_live_storage_catalog';
         }
       } catch (fetchErr) {
         logger.warn('Could not query Billing Catalog API directly, using verified baseline rates:', fetchErr.message);

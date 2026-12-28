@@ -229,10 +229,27 @@ async function processProject(projectId) {
 }
 
 async function main() {
-  const projects = process.argv.slice(2);
-  const targetProjects = projects.length > 0 ? projects : ['it114115-dev-2026', 'it114115-2627'];
+  const argv = process.argv.slice(2);
+  const confirmProd = argv.includes('--confirm-production');
+  const projects = argv.filter((a) => !a.startsWith('-'));
+  if (projects.length === 0) {
+    console.error('❌ ERROR: Explicit target project ID(s) required (no default fallback to dev/prod).');
+    console.error('   Usage: node functions/scripts/purge_and_enable_all_classes.mjs <projectId> [--confirm-production]');
+    process.exit(1);
+  }
+  for (const proj of projects) {
+    if (!/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(proj)) {
+      console.error(`🛑 Invalid projectId: ${proj}`);
+      process.exit(1);
+    }
+    const isProd = proj === 'it114115-2627' || (!proj.includes('dev') && !proj.includes('test'));
+    if (isProd && !confirmProd) {
+      console.error(`🛑 PRODUCTION SAFETY LOCK: '${proj}' is PRODUCTION. Pass --confirm-production to proceed.`);
+      process.exit(1);
+    }
+  }
 
-  for (const proj of targetProjects) {
+  for (const proj of projects) {
     try {
       await processProject(proj);
     } catch (err) {

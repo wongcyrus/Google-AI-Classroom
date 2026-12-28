@@ -94,6 +94,8 @@ describe('Cleanup Triggers & Retention Calculation (functions/storage_triggers/c
       const event = {
         data: {
           data: () => ({
+            classId: 'CLASS_1',
+            studentUid: 's1',
             imagePath: 'screenshots/CLASS_1/s1/shot.jpg',
           }),
         },
@@ -119,6 +121,8 @@ describe('Cleanup Triggers & Retention Calculation (functions/storage_triggers/c
       const event = {
         data: {
           data: () => ({
+            classId: 'CLASS_1',
+            studentUid: 's1',
             audioPath: 'audio/CLASS_1/s1/chunk.webm',
           }),
         },
@@ -134,6 +138,7 @@ describe('Cleanup Triggers & Retention Calculation (functions/storage_triggers/c
       const event = {
         data: {
           data: () => ({
+            classId: 'CLASS_1',
             videoPath: 'videos/CLASS_1/s1/video.mp4',
           }),
         },
@@ -149,6 +154,7 @@ describe('Cleanup Triggers & Retention Calculation (functions/storage_triggers/c
       const event = {
         data: {
           data: () => ({
+            classId: 'CLASS_1',
             zipPath: 'zips/CLASS_1/bundle.zip',
           }),
         },
@@ -469,9 +475,9 @@ describe('Cleanup Triggers & Retention Calculation (functions/storage_triggers/c
       await onVideoJobDocDeleted({ data: null, params: { jobId: 'j1' } });
       await onVideoJobDocDeleted({ data: { data: () => ({}) }, params: { jobId: 'j2' } });
 
-      // Fallback to resultVideoPath
+      // Fallback to resultVideoPath (must include classId to satisfy strict class scoping)
       await onVideoJobDocDeleted({
-        data: { data: () => ({ resultVideoPath: 'videos/CLASS_1/res.mp4' }) },
+        data: { data: () => ({ classId: 'CLASS_1', resultVideoPath: 'videos/CLASS_1/res.mp4' }) },
         params: { jobId: 'j3' },
       });
       expect(mockBucket.file).toHaveBeenCalledWith('videos/CLASS_1/res.mp4');
@@ -482,7 +488,7 @@ describe('Cleanup Triggers & Retention Calculation (functions/storage_triggers/c
       });
       await expect(
         onVideoJobDocDeleted({
-          data: { data: () => ({ videoPath: 'videos/CLASS_1/err.mp4' }) },
+          data: { data: () => ({ classId: 'CLASS_1', videoPath: 'videos/CLASS_1/err.mp4' }) },
           params: { jobId: 'j4' },
         })
       ).resolves.not.toThrow();
@@ -492,9 +498,9 @@ describe('Cleanup Triggers & Retention Calculation (functions/storage_triggers/c
       await onZipJobDocDeleted({ data: null, params: { jobId: 'z1' } });
       await onZipJobDocDeleted({ data: { data: () => ({}) }, params: { jobId: 'z2' } });
 
-      // Fallback to destinationPath
+      // Fallback to destinationPath (must include classId to satisfy strict class scoping)
       await onZipJobDocDeleted({
-        data: { data: () => ({ destinationPath: 'zips/CLASS_1/archive.zip' }) },
+        data: { data: () => ({ classId: 'CLASS_1', destinationPath: 'zips/CLASS_1/archive.zip' }) },
         params: { jobId: 'z3' },
       });
       expect(mockBucket.file).toHaveBeenCalledWith('zips/CLASS_1/archive.zip');
@@ -505,7 +511,7 @@ describe('Cleanup Triggers & Retention Calculation (functions/storage_triggers/c
       });
       await expect(
         onZipJobDocDeleted({
-          data: { data: () => ({ zipPath: 'zips/CLASS_1/err.zip' }) },
+          data: { data: () => ({ classId: 'CLASS_1', zipPath: 'zips/CLASS_1/err.zip' }) },
           params: { jobId: 'z4' },
         })
       ).resolves.not.toThrow();

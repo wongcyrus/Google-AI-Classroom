@@ -2,8 +2,12 @@ import { initializeApp } from 'firebase-admin/app';
 import { getFirestore, FieldValue } from 'firebase-admin/firestore';
 import { getStorage } from 'firebase-admin/storage';
 import { getAuth } from 'firebase-admin/auth';
+import { resolveExplicitProjectId } from './_projectGuard.mjs';
 
-const projectId = process.env.GCLOUD_PROJECT || process.env.GOOGLE_CLOUD_PROJECT || process.argv[2] || 'it114115-dev-2026';
+const projectId = resolveExplicitProjectId({
+  allowProduction: false,
+  usage: 'node admin/scripts/smoke_test.mjs <dev-project-id>',
+});
 console.log(`\n========================================`);
 console.log(`🧪 RUNNING SYSTEM SMOKE TESTS on ${projectId}`);
 console.log(`========================================\n`);

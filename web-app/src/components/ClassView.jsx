@@ -521,9 +521,9 @@ const ClassView = ({ user }) => {
             className="student-preview-launcher-btn"
             onClick={() => {
               window.open(
-                `/preview/student/${classId}`,
+                `/preview/student/${encodeURIComponent(classId || '')}`,
                 `StudentPreview_${classId}`,
-                'width=1280,height=800,menubar=no,toolbar=no,location=no,status=no,resizable=yes'
+                'noopener,noreferrer,width=1280,height=800,menubar=no,toolbar=no,location=no,status=no,resizable=yes'
               );
             }}
             title="Open student view in a separate window to check broadcast and student settings"

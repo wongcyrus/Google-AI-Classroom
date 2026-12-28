@@ -28,31 +28,64 @@ function getISOString(date) {
 
 
 
+const ALLOWED_VIDEO_FILTER_FIELDS = new Set(['startTime', 'endTime', 'createdAt']);
+
 export function resolveVideoDetails(video, bucketName) {
   let raw = video?.videoPath || video?.path || video?.url || '';
   if (!raw || raw.endsWith('/undefined') || raw === 'undefined') return { relativePath: '', gsUri: '' };
 
+  const trimmed = String(raw).trim();
+  const normBucket = String(bucketName || '').trim().toLowerCase();
   const gsPrefix = `gs://${bucketName}/`;
   const httpsPrefix = `https://storage.googleapis.com/${bucketName}/`;
 
-  let relativePath = raw;
-  if (relativePath.startsWith(gsPrefix)) {
-    relativePath = relativePath.substring(gsPrefix.length);
-  } else if (relativePath.startsWith('gs://')) {
-    const parts = relativePath.replace('gs://', '').split('/');
-    parts.shift();
-    relativePath = parts.join('/');
-  } else if (relativePath.startsWith(httpsPrefix)) {
-    relativePath = decodeURIComponent(relativePath.substring(httpsPrefix.length));
-  } else if (relativePath.startsWith('https://storage.googleapis.com/')) {
-    const withoutHost = decodeURIComponent(relativePath.replace('https://storage.googleapis.com/', ''));
-    const parts = withoutHost.split('/');
-    parts.shift();
-    relativePath = parts.join('/');
+  let relativePath = trimmed;
+  if (relativePath.startsWith('gs://')) {
+    const rest = relativePath.slice(5);
+    const slashIdx = rest.indexOf('/');
+    if (slashIdx <= 0) return { relativePath: '', gsUri: '' };
+    const uriBucket = rest.slice(0, slashIdx).toLowerCase();
+    // Fail closed on cross-bucket URIs (never strip foreign bucket names!)
+    if (!normBucket || uriBucket !== normBucket) {
+      return { relativePath: '', gsUri: '' };
+    }
+    relativePath = rest.slice(slashIdx + 1);
+  } else if (relativePath.startsWith(httpsPrefix) || relativePath.startsWith('https://storage.googleapis.com/')) {
+    try {
+      const parsed = new URL(relativePath);
+      const cleanPathname = parsed.pathname.replace(/^\/+/, '');
+      const slashIdx = cleanPathname.indexOf('/');
+      if (slashIdx <= 0) return { relativePath: '', gsUri: '' };
+      const uriBucket = decodeURIComponent(cleanPathname.slice(0, slashIdx)).toLowerCase();
+      if (!normBucket || uriBucket !== normBucket) {
+        return { relativePath: '', gsUri: '' };
+      }
+      relativePath = decodeURIComponent(cleanPathname.slice(slashIdx + 1));
+    } catch {
+      return { relativePath: '', gsUri: '' };
+    }
+  } else if (relativePath.startsWith('https://firebasestorage.googleapis.com/')) {
+    try {
+      const parsed = new URL(relativePath);
+      const m = /^\/v0\/b\/([^/]+)\/o\/(.+)$/.exec(parsed.pathname);
+      if (!m) return { relativePath: '', gsUri: '' };
+      const uriBucket = decodeURIComponent(m[1]).toLowerCase();
+      if (!normBucket || uriBucket !== normBucket) {
+        return { relativePath: '', gsUri: '' };
+      }
+      relativePath = decodeURIComponent(m[2]);
+    } catch {
+      return { relativePath: '', gsUri: '' };
+    }
+  } else if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(relativePath)) {
+    return { relativePath: '', gsUri: '' };
   }
 
   if (relativePath.startsWith('/')) {
     relativePath = relativePath.substring(1);
+  }
+  if (!relativePath || relativePath.includes('..') || relativePath.includes('\\') || relativePath.includes('\0')) {
+    return { relativePath: '', gsUri: '' };
   }
 
   const gsUri = `gs://${bucketName}/${relativePath}`;
@@ -90,27 +123,37 @@ export const processVideoAnalysisJob = onDocumentCreated({ document: 'videoAnaly
         }
       }).filter(Boolean);
     } else { // Job for all videos in a time range
+      const effectiveFilterField = ALLOWED_VIDEO_FILTER_FIELDS.has(jobData.filterField)
+        ? jobData.filterField
+        : 'startTime';
       const videoJobsRef = db.collection('videoJobs');
       const q = videoJobsRef
         .where('status', '==', 'completed')
         .where('classId', '==', jobData.classId)
-        .where(jobData.filterField, '>=', jobData.startTime)
-        .where(jobData.filterField, '<=', jobData.endTime)
-        .orderBy(jobData.filterField, 'desc');
+        .where(effectiveFilterField, '>=', jobData.startTime)
+        .where(effectiveFilterField, '<=', jobData.endTime)
+        .orderBy(effectiveFilterField, 'desc');
       
       const querySnapshot = await q.get();
       
-      // De-duplicate videos by path to prevent redundant analysis
+      // De-duplicate and strictly scope videos to videos/{classId}/
       const videoMap = new Map();
       querySnapshot.forEach(doc => {
         const video = doc.data();
         const { relativePath } = resolveVideoDetails(video, bucketName);
-        if (relativePath && !videoMap.has(relativePath)) {
-          videoMap.set(relativePath, { 
+        if (!relativePath || !jobData.classId) return;
+        let scopedPath;
+        try {
+          scopedPath = assertScopedStoragePath(relativePath, [`videos/${jobData.classId}/`], { bucketName });
+        } catch {
+          return;
+        }
+        if (!videoMap.has(scopedPath)) {
+          videoMap.set(scopedPath, { 
             studentUid: video.studentUid, 
             studentEmail: video.studentEmail, 
-            videoPath: relativePath,
-            path: relativePath,
+            videoPath: scopedPath,
+            path: scopedPath,
             captureInterval: video.captureInterval,
           });
         }
@@ -129,6 +172,7 @@ export const processVideoAnalysisJob = onDocumentCreated({ document: 'videoAnaly
     if (videosToAnalyze.length === 0) {
       await db.collection('videoAnalysisJobs').doc(masterJobId).update({
         status: 'completed',
+        videos: [],
         totalVideos: 0,
         processedCount: 0,
         successCount: 0,

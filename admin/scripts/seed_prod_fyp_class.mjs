@@ -3,15 +3,13 @@ import path from 'node:path';
 import { initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore, FieldValue } from 'firebase-admin/firestore';
+import { resolveExplicitProjectId } from './_projectGuard.mjs';
 
-const explicitProjectArg = process.argv.slice(2).find((arg) => !arg.startsWith('-'));
-const projectId = (explicitProjectArg || 'it114115-2627').trim();
-
-// Sanitize ambient environment variables so Google SDKs never touch system default project
-delete process.env.GCLOUD_PROJECT;
-delete process.env.GOOGLE_CLOUD_PROJECT;
-delete process.env.CLOUDSDK_CORE_PROJECT;
-process.env.GOOGLE_CLOUD_QUOTA_PROJECT = projectId;
+const projectId = resolveExplicitProjectId({
+  allowProduction: true,
+  prodConfirmFlag: '--confirm-production',
+  usage: 'node admin/scripts/seed_prod_fyp_class.mjs <projectId> [--confirm-production]',
+});
 
 const app = initializeApp({ projectId }, `seed-fyp-${Date.now()}`);
 const auth = getAuth(app);
@@ -24,9 +22,16 @@ const CLASS_ID = 'it114115-fyp-2627';
 const rosterJsonPath =
   process.env.FYP_ROSTER_JSON_PATH ||
   path.resolve(process.cwd(), 'admin/backups/fyp_roster.local.json');
-const localRosterConfig = fs.existsSync(rosterJsonPath)
-  ? JSON.parse(fs.readFileSync(rosterJsonPath, 'utf8'))
-  : {};
+if (!fs.existsSync(rosterJsonPath)) {
+  console.error(`\n❌ SAFETY ABORT: Roster JSON not found at '${rosterJsonPath}'.`);
+  console.error('   Refusing to fall back to synthetic demo students in Firestore/Auth.\n');
+  process.exit(1);
+}
+const localRosterConfig = JSON.parse(fs.readFileSync(rosterJsonPath, 'utf8'));
+if (!Array.isArray(localRosterConfig.fypGroups) || localRosterConfig.fypGroups.length === 0) {
+  console.error('\n❌ SAFETY ABORT: localRosterConfig.fypGroups is missing or empty.\n');
+  process.exit(1);
+}
 
 const GROUPING_SHEET_URL =
   process.env.FYP_GROUPING_SHEET_URL ||

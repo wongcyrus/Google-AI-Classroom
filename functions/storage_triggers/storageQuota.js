@@ -3,18 +3,22 @@ import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import { getFirestore, FieldValue } from 'firebase-admin/firestore';
 import { getStorage } from 'firebase-admin/storage';
 import './firebase.js'; // Ensure firebase is initialized
-import { FUNCTION_REGION, CORS_ORIGINS } from './config.js';
+import { FUNCTION_REGION, CORS_ORIGINS, DEFAULT_CLASS_QUOTA_BYTES } from './config.js';
 
 const db = getFirestore();
 const adminStorage = getStorage();
 
 async function deleteFileWithoutDecrement(file) {
   if (typeof file?.setMetadata === 'function') {
-    try {
-      await file.setMetadata({ metadata: { skipDeleteDecrement: 'true' } });
-    } catch {}
+    await file.setMetadata({ metadata: { skipDeleteDecrement: 'true' } });
   }
   await file.delete();
+}
+
+function resolveEffectiveStorageQuota(rawQuota) {
+  const n = Number(rawQuota);
+  // Fail closed: missing, zero, or negative storageQuota falls back to DEFAULT_CLASS_QUOTA_BYTES (never unlimited!)
+  return Number.isFinite(n) && n > 0 ? n : DEFAULT_CLASS_QUOTA_BYTES;
 }
 
 /**
@@ -54,6 +58,10 @@ export function getStorageCategoryAndClass(filePath) {
     return { classId, usageField: 'storageUsageReports' };
   } else if (parts[0] === 'projectMeetings') {
     return { classId, usageField: 'storageUsageProjectMeetings' };
+  } else if (parts[0] === 'broadcasts') {
+    return { classId, usageField: 'storageUsageScreenShots' };
+  } else if (parts[0] === 'temp_ai') {
+    return { classId, usageField: 'storageUsageScreenShots' };
   }
 
   return null;
@@ -118,12 +126,12 @@ export const updateStorageUsageOnUpload = onObjectFinalized({
     const storageDoc = await storageRef.get();
 
     if (classDoc.exists) {
-      const classData = classDoc.data();
-      const storageData = storageDoc.data();
+      const classData = classDoc.data() || {};
+      const storageData = storageDoc.data() || {};
       const usage = storageData.storageUsage || 0;
-      const quota = classData.storageQuota || 0;
+      const quota = resolveEffectiveStorageQuota(classData.storageQuota);
 
-      if (quota > 0 && usage > quota) {
+      if (usage > quota) {
         console.log(`Quota exceeded for class ${classId}. Usage: ${usage}, Quota: ${quota}. Deleting file: ${filePath}`);
                 
         const bucket = adminStorage.bucket(event.bucket);
@@ -145,10 +153,10 @@ export const updateStorageUsageOnUpload = onObjectFinalized({
       console.log(`Handling NOT_FOUND error for storage doc on class ${classId}.`);
       const classDoc = await classRef.get();
       if (classDoc.exists) {
-        const classData = classDoc.data();
-        const quota = classData.storageQuota || 0;
+        const classData = classDoc.data() || {};
+        const quota = resolveEffectiveStorageQuota(classData.storageQuota);
 
-        if (quota > 0 && fileSize > quota) {
+        if (fileSize > quota) {
           console.log(`Quota exceeded for class ${classId} on first upload. Deleting file: ${filePath}`);
           const bucket = adminStorage.bucket(event.bucket);
           await deleteFileWithoutDecrement(bucket.file(filePath));
@@ -169,6 +177,7 @@ export const updateStorageUsageOnUpload = onObjectFinalized({
       }
     } else {
       console.error(`Failed to update storage usage for class ${classId}:`, error);
+      throw error;
     }
   }
 });
@@ -258,6 +267,7 @@ export const updateStorageUsageOnDelete = onObjectDeleted({
 export const recalculateStorageUsage = onCall({
   region: FUNCTION_REGION,
   cors: CORS_ORIGINS,
+  enforceAppCheck: true,
   memory: '512MiB',
   timeoutSeconds: 300,
 }, async (request) => {
@@ -342,6 +352,8 @@ export async function recalculateStorageUsageInternal(classId) {
     { prefix: `submissions/${classId}/`, field: 'storageUsageTasks' },
     { prefix: `reports/${classId}/`, field: 'storageUsageReports' },
     { prefix: `projectMeetings/${classId}/`, field: 'storageUsageProjectMeetings' },
+    { prefix: `broadcasts/${classId}/`, field: 'storageUsageScreenShots' },
+    { prefix: `temp_ai/${classId}/`, field: 'storageUsageScreenShots' },
   ];
 
   const results = {
@@ -357,22 +369,19 @@ export async function recalculateStorageUsageInternal(classId) {
     storageUsage: 0,
   };
 
+  // Fail closed: if ANY category scan fails, abort rather than overwriting usage with 0
   for (const cat of categories) {
-    try {
-      const [files] = await bucket.getFiles({ prefix: cat.prefix });
-      let catTotal = 0;
-      for (const file of files) {
-        const metadata = file.metadata || {};
-        const sz = parseInt(metadata.size, 10);
-        if (!isNaN(sz) && sz > 0) {
-          catTotal += sz;
-        }
+    const [files] = await bucket.getFiles({ prefix: cat.prefix });
+    let catTotal = 0;
+    for (const file of files) {
+      const metadata = file.metadata || {};
+      const sz = parseInt(metadata.size, 10);
+      if (!isNaN(sz) && sz > 0) {
+        catTotal += sz;
       }
-      results[cat.field] = (results[cat.field] || 0) + catTotal;
-      results.storageUsage += catTotal;
-    } catch (err) {
-      console.warn(`Error scanning prefix ${cat.prefix}:`, err);
     }
+    results[cat.field] = (results[cat.field] || 0) + catTotal;
+    results.storageUsage += catTotal;
   }
 
   const storageRef = db.collection('classes').doc(classId).collection('metadata').doc('storage');

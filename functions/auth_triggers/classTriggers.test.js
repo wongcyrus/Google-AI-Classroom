@@ -170,12 +170,19 @@ describe('onClassUpdate Lifecycle & User Association Trigger', () => {
     );
   });
 
-  it('handles adding and removing teachers: verifies role claims and links/unlinks class', async () => {
-    // Existing teacher added: updates claims if needed
+  it('handles adding and removing teachers: verifies existing role claims without auto-elevating unprovisioned accounts and links/unlinks class', async () => {
+    // Existing pre-provisioned teacher added: linked without calling setCustomUserClaims
     mockGetUserByEmail.mockResolvedValueOnce({
       uid: 'teacher-1-uid',
       email: 'prof@vtc.edu.hk',
-      customClaims: {}, // Missing role claim
+      customClaims: { role: 'teacher' },
+    });
+
+    // Unprovisioned account without teacher claim must NOT be auto-elevated
+    mockGetUserByEmail.mockResolvedValueOnce({
+      uid: 'unprovisioned-uid',
+      email: 'unprovisioned@vtc.edu.hk',
+      customClaims: {},
     });
 
     // Teacher removed
@@ -189,13 +196,13 @@ describe('onClassUpdate Lifecycle & User Association Trigger', () => {
       params: { classId: 'CLASS_A' },
       data: {
         before: { data: () => ({ teacherEmails: ['oldprof@vtc.edu.hk'] }) },
-        after: { data: () => ({ teacherEmails: ['prof@vtc.edu.hk'] }) },
+        after: { data: () => ({ teacherEmails: ['prof@vtc.edu.hk', 'unprovisioned@vtc.edu.hk'] }) },
       },
     };
 
     await onClassUpdate(event);
 
-    expect(mockSetCustomUserClaims).toHaveBeenCalledWith('teacher-1-uid', { role: 'teacher' });
+    expect(mockSetCustomUserClaims).not.toHaveBeenCalled();
     expect(mockBatchCommit).toHaveBeenCalled();
   });
 

@@ -1,5 +1,52 @@
 import { describe, it, expect, vi } from 'vitest';
 
+const { mockDb, mockStorageBucket } = vi.hoisted(() => {
+  const mockDocRef = {
+    get: vi.fn().mockResolvedValue({ exists: false, data: () => ({}) }),
+    set: vi.fn().mockResolvedValue(true),
+    update: vi.fn().mockResolvedValue(true),
+  };
+  const mockDb = {
+    settings: vi.fn(),
+    doc: vi.fn(() => mockDocRef),
+    collection: vi.fn(() => ({
+      doc: vi.fn(() => mockDocRef),
+      add: vi.fn().mockResolvedValue({ id: 'mock-firestore-id' }),
+      where: vi.fn().mockReturnThis(),
+      get: vi.fn().mockResolvedValue({ empty: true, docs: [] }),
+    })),
+  };
+  const mockStorageBucket = {
+    name: 'test-bucket.firebasestorage.app',
+    file: vi.fn(() => ({
+      exists: vi.fn().mockResolvedValue([true]),
+      download: vi.fn().mockResolvedValue([Buffer.from('mock')]),
+    })),
+  };
+  return { mockDb, mockStorageBucket };
+});
+
+vi.mock('./firebase.js', () => ({}));
+vi.mock('firebase-admin/firestore', () => ({
+  getFirestore: vi.fn(() => mockDb),
+  FieldValue: {
+    serverTimestamp: vi.fn(() => 'SERVER_TIMESTAMP'),
+    increment: vi.fn((n) => n),
+    arrayUnion: vi.fn((...a) => a),
+  },
+}));
+vi.mock('firebase-admin/storage', () => ({
+  getStorage: vi.fn(() => ({
+    bucket: vi.fn(() => mockStorageBucket),
+  })),
+}));
+vi.mock('firebase-admin/auth', () => ({
+  getAuth: vi.fn(() => ({
+    getUser: vi.fn().mockResolvedValue({ uid: 'mock-uid' }),
+    getUserByEmail: vi.fn().mockResolvedValue({ uid: 'mock-uid' }),
+  })),
+}));
+
 describe('analyzeAudioFlow Dynamic Placeholder Interpolation', () => {
   it('interpolates {{transcript}}, {{classId}}, {{studentUid}}, and {{studentEmail}} in prompt templates', () => {
     const rawTemplate = 'Inspect transcript: "{{transcript}}" for student {{studentEmail}} (UID: {{studentUid}}) in class {{classId}}.';
@@ -222,13 +269,26 @@ describe('Analysis Flows End-to-End Orchestration', () => {
 
     const logJobSpy = vi.spyOn(loggerModule, 'logJob').mockResolvedValue('mock-job-id');
 
+    const adminSideChannel = {
+      context: { auth: { uid: 'admin_1', token: { role: 'admin', email: 'admin@vtc.edu.hk', email_verified: true } } },
+    };
+
+    // 0. Fail-closed when authentication context is omitted
+    await expect(
+      analyzeImageFlow({
+        screenshots: { s1: { url: 'screenshots/CLASS_1/s1/s1.jpg', email: 's1@school.edu' } },
+        prompt: 'Check activity',
+        classId: 'CLASS_1',
+      })
+    ).rejects.toThrow(/Authentication context is required/);
+
     // 1. Quota blocked
     const quotaSpy = vi.spyOn(quotaModule, 'checkQuota').mockResolvedValueOnce(false);
     const blockedResult = await analyzeImageFlow({
-      screenshots: { 's1': { url: 'https://storage/s1.jpg', email: 's1@school.edu' } },
+      screenshots: { 's1': { url: 'screenshots/CLASS_1/s1/s1.jpg', email: 's1@school.edu' } },
       prompt: 'Check activity',
       classId: 'CLASS_1',
-    });
+    }, adminSideChannel);
     expect(blockedResult).toEqual({ s1: 'Error: Insufficient quota.' });
     expect(logJobSpy).toHaveBeenCalledWith(expect.objectContaining({ status: 'blocked-by-quota' }));
 
@@ -239,10 +299,10 @@ describe('Analysis Flows End-to-End Orchestration', () => {
       usage: { promptTokens: 80, completionTokens: 20 },
     });
     const successResult = await analyzeImageFlow({
-      screenshots: { 's1': { url: 'https://storage/s1.jpg', email: 's1@school.edu' } },
+      screenshots: { 's1': { url: 'screenshots/CLASS_1/s1/s1.jpg', email: 's1@school.edu' } },
       prompt: 'Check activity',
       classId: 'CLASS_1',
-    });
+    }, adminSideChannel);
     expect(successResult).toEqual({ s1: 'Student is working on task 1' });
     expect(logJobSpy).toHaveBeenCalledWith(expect.objectContaining({ status: 'completed' }));
 
@@ -250,10 +310,10 @@ describe('Analysis Flows End-to-End Orchestration', () => {
     quotaSpy.mockResolvedValueOnce(true);
     generateSpy.mockRejectedValueOnce(new Error('Fatal API crash'));
     const errorResult = await analyzeImageFlow({
-      screenshots: { 's1': { url: 'https://storage/s1.jpg', email: 's1@school.edu' } },
+      screenshots: { 's1': { url: 'screenshots/CLASS_1/s1/s1.jpg', email: 's1@school.edu' } },
       prompt: 'Check activity',
       classId: 'CLASS_1',
-    });
+    }, adminSideChannel);
     expect(errorResult.s1).toContain('Error: Fatal API crash');
     expect(logJobSpy).toHaveBeenCalledWith(expect.objectContaining({ status: 'failed' }));
 
@@ -273,7 +333,7 @@ describe('Analysis Flows End-to-End Orchestration', () => {
     // 1. Quota blocked
     const quotaSpy = vi.spyOn(quotaModule, 'checkQuota').mockResolvedValueOnce(false);
     const blocked = await analyzeSingleVideoFlow({
-      videoUrl: 'https://storage/v1.mp4',
+      videoUrl: 'videos/CLASS_1/v1.mp4',
       prompt: 'Analyze behavior',
       classId: 'CLASS_1',
       studentUid: 's1',
@@ -291,7 +351,7 @@ describe('Analysis Flows End-to-End Orchestration', () => {
       usage: { promptTokens: 300, completionTokens: 50 },
     });
     const success = await analyzeSingleVideoFlow({
-      videoUrl: 'https://storage/v1.mp4',
+      videoUrl: 'videos/CLASS_1/v1.mp4',
       prompt: 'Analyze behavior',
       classId: 'CLASS_1',
       studentUid: 's1',
@@ -305,7 +365,7 @@ describe('Analysis Flows End-to-End Orchestration', () => {
     quotaSpy.mockResolvedValueOnce(true);
     generateSpy.mockRejectedValueOnce(new Error('Video format corrupted'));
     const error = await analyzeSingleVideoFlow({
-      videoUrl: 'https://storage/v1.mp4',
+      videoUrl: 'videos/CLASS_1/v1.mp4',
       prompt: 'Analyze behavior',
       classId: 'CLASS_1',
       studentUid: 's1',
@@ -328,13 +388,17 @@ describe('Analysis Flows End-to-End Orchestration', () => {
 
     const logJobSpy = vi.spyOn(loggerModule, 'logJob').mockResolvedValue('batch-job-1');
 
+    const adminSideChannel = {
+      context: { auth: { uid: 'admin_1', token: { role: 'admin', email: 'admin@vtc.edu.hk', email_verified: true } } },
+    };
+
     // 1. Quota blocked
     const quotaSpy = vi.spyOn(quotaModule, 'checkQuota').mockResolvedValueOnce(false);
     const blocked = await analyzeAllImagesFlow({
-      screenshots: { s1: { url: 'https://storage/s1.jpg', email: 's1@school.edu' } },
+      screenshots: { s1: { url: 'screenshots/CLASS_1/s1/s1.jpg', email: 's1@school.edu' } },
       prompt: 'Summarize group progress',
       classId: 'CLASS_1',
-    });
+    }, adminSideChannel);
     expect(blocked).toContain('Insufficient quota');
 
     // 2. Success
@@ -344,20 +408,20 @@ describe('Analysis Flows End-to-End Orchestration', () => {
       usage: { promptTokens: 150, completionTokens: 30 },
     });
     const success = await analyzeAllImagesFlow({
-      screenshots: { s1: { url: 'https://storage/s1.jpg', email: 's1@school.edu' } },
+      screenshots: { s1: { url: 'screenshots/CLASS_1/s1/s1.jpg', email: 's1@school.edu' } },
       prompt: 'Summarize group progress',
       classId: 'CLASS_1',
-    });
+    }, adminSideChannel);
     expect(success).toBe('All students actively coding');
 
     // 3. Error
     quotaSpy.mockResolvedValueOnce(true);
     generateSpy.mockRejectedValueOnce(new Error('Connection dropped'));
     const error = await analyzeAllImagesFlow({
-      screenshots: { s1: { url: 'https://storage/s1.jpg', email: 's1@school.edu' } },
+      screenshots: { s1: { url: 'screenshots/CLASS_1/s1/s1.jpg', email: 's1@school.edu' } },
       prompt: 'Summarize group progress',
       classId: 'CLASS_1',
-    });
+    }, adminSideChannel);
     expect(error).toContain('Connection dropped');
 
     quotaSpy.mockRestore();
@@ -375,20 +439,24 @@ describe('Analysis Flows End-to-End Orchestration', () => {
     const db = getFirestore();
     const logJobSpy = vi.spyOn(loggerModule, 'logJob').mockResolvedValue('face-job-1');
 
-    // 1. Class does not exist
+    const adminSideChannel = {
+      context: { auth: { uid: 'admin_1', token: { role: 'admin', email: 'admin@vtc.edu.hk', email_verified: true } } },
+    };
+
+    // 1. Class does not exist (fails closed with permission-denied)
     vi.spyOn(db, 'collection').mockReturnValueOnce({
       doc: () => ({
         get: vi.fn().mockResolvedValueOnce({ exists: false }),
       }),
     });
-    const missingRes = await analyzeFaceFallbackFlow({
-      classId: 'CLASS_NON_EXISTENT',
-      studentUid: 's1',
-      studentEmail: 's1@school.edu',
-      webcamUrl: 'https://storage/face.jpg',
-    });
-    expect(missingRes.faceStatus).toBe('error');
-    expect(missingRes.error).toContain('does not exist');
+    await expect(
+      analyzeFaceFallbackFlow({
+        classId: 'CLASS_NON_EXISTENT',
+        studentUid: 's1',
+        studentEmail: 's1@school.edu',
+        webcamUrl: 'temp_ai/CLASS_NON_EXISTENT/fallback_s1_1.jpg',
+      }, adminSideChannel)
+    ).rejects.toThrow(/not authorized/);
 
     // 2. Cloud Fallback disabled
     vi.spyOn(db, 'collection').mockReturnValueOnce({
@@ -403,8 +471,8 @@ describe('Analysis Flows End-to-End Orchestration', () => {
       classId: 'CLASS_1',
       studentUid: 's1',
       studentEmail: 's1@school.edu',
-      webcamUrl: 'https://storage/face.jpg',
-    });
+      webcamUrl: 'temp_ai/CLASS_1/fallback_s1_1.jpg',
+    }, adminSideChannel);
     expect(disabledRes.faceStatus).toBe('disabled');
 
     // 3. Quota exceeded
@@ -421,8 +489,8 @@ describe('Analysis Flows End-to-End Orchestration', () => {
       classId: 'CLASS_1',
       studentUid: 's1',
       studentEmail: 's1@school.edu',
-      webcamUrl: 'https://storage/face.jpg',
-    });
+      webcamUrl: 'temp_ai/CLASS_1/fallback_s1_1.jpg',
+    }, adminSideChannel);
     expect(quotaRes.faceStatus).toBe('quota_exceeded');
 
     // 4. Success with clean JSON
@@ -446,8 +514,8 @@ describe('Analysis Flows End-to-End Orchestration', () => {
       classId: 'CLASS_1',
       studentUid: 's1',
       studentEmail: 's1@school.edu',
-      webcamUrl: 'https://storage/face.jpg',
-    });
+      webcamUrl: 'temp_ai/CLASS_1/fallback_s1_1.jpg',
+    }, adminSideChannel);
     expect(successRes.faceStatus).toBe('looking_away');
     expect(successRes.confidence).toBe(0.95);
 
@@ -469,8 +537,8 @@ describe('Analysis Flows End-to-End Orchestration', () => {
       classId: 'CLASS_1',
       studentUid: 's1',
       studentEmail: 's1@school.edu',
-      webcamUrl: 'https://storage/face.jpg',
-    });
+      webcamUrl: 'temp_ai/CLASS_1/fallback_s1_1.jpg',
+    }, adminSideChannel);
     expect(textFallbackRes.faceStatus).toBe('no_face');
 
     // 6. Error during generation
@@ -488,8 +556,8 @@ describe('Analysis Flows End-to-End Orchestration', () => {
       classId: 'CLASS_1',
       studentUid: 's1',
       studentEmail: 's1@school.edu',
-      webcamUrl: 'https://storage/face.jpg',
-    });
+      webcamUrl: 'temp_ai/CLASS_1/fallback_s1_1.jpg',
+    }, adminSideChannel);
     expect(errorRes.faceStatus).toBe('error');
     expect(errorRes.error).toBe('Vertex AI error');
 
@@ -506,13 +574,17 @@ describe('Analysis Flows End-to-End Orchestration', () => {
 
     const logJobSpy = vi.spyOn(loggerModule, 'logJob').mockResolvedValue('audio-job-1');
 
+    const adminSideChannel = {
+      context: { auth: { uid: 'admin_1', token: { role: 'admin', email: 'admin@vtc.edu.hk', email_verified: true } } },
+    };
+
     // 1. Quota blocked
     const quotaSpy = vi.spyOn(quotaModule, 'checkQuota').mockResolvedValueOnce(false);
     const blocked = await analyzeAudioFlow({
       classId: 'CLASS_1',
       studentUid: 's1',
-      audioUrl: 'https://storage/test.webm',
-    });
+      audioUrl: 'audio/CLASS_1/s1/test.webm',
+    }, adminSideChannel);
     expect(blocked.error).toContain('Insufficient quota');
 
     // 2. Audio URL transcription and reasoning
@@ -531,8 +603,8 @@ describe('Analysis Flows End-to-End Orchestration', () => {
       classId: 'CLASS_1',
       studentUid: 's1',
       studentEmail: 's1@school.edu',
-      audioUrl: 'https://storage/test.webm',
-    });
+      audioUrl: 'audio/CLASS_1/s1/test.webm',
+    }, adminSideChannel);
     expect(res.transcript).toBe('What is the answer to question 2?');
     expect(res.summary).toBe('Detected student asking for answer.');
 
@@ -548,7 +620,7 @@ describe('Analysis Flows End-to-End Orchestration', () => {
       studentEmail: 's1@school.edu',
       transcript: 'I am reading quietly',
       prompt: 'Check {{transcript}} for student {{studentEmail}} in {{classId}}',
-    });
+    }, adminSideChannel);
     expect(directTranscriptRes.transcript).toBe('I am reading quietly');
     expect(directTranscriptRes.summary).toBe('Verified clean exam audio.');
 
@@ -559,7 +631,7 @@ describe('Analysis Flows End-to-End Orchestration', () => {
       classId: 'CLASS_1',
       studentUid: 's1',
       transcript: 'Some audio transcript',
-    });
+    }, adminSideChannel);
     expect(errorRes.error).toBe('Audio decoding failed');
 
     quotaSpy.mockRestore();

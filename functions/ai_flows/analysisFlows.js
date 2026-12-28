@@ -1,5 +1,6 @@
 import './firebase.js';
 import { getFirestore } from 'firebase-admin/firestore';
+import { getStorage } from 'firebase-admin/storage';
 import { HttpsError } from 'firebase-functions/v2/https';
 import { ai, vertexAI } from './ai.js';
 import { z } from 'genkit';
@@ -7,7 +8,7 @@ import { AI_TEMPERATURE, AI_TOP_P, AI_MODEL, AI_TRANSCRIBE_MODEL, DEFAULT_SAFETY
 import { sendMessageToStudent, recordIrregularity, recordVideoIrregularity, recordStudentProgress, sendMessageToTeacher, recordScreenshotAnalysis, recordActualWorkingTime, recordTaskDuration, recordLessonFeedback, recordLessonSummary, recordAudioIrregularity, recordAudioAudit, runWithToolScope } from './aiTools.js';
 import { assertScopedStoragePath } from './storagePathUtils.js';
 import { checkQuota } from './quotaManagement.js';
-import { estimateCost, calculateCost, extractUsageTokens } from './cost.js';
+import { estimateCost, calculateCost, extractUsageTokens, assertAllowedAiModel } from './cost.js';
 import { logJob } from './jobLogger.js';
 import { interpolatePromptPlaceholders } from './promptInterpolation.js';
 import {
@@ -20,6 +21,21 @@ import {
 export { interpolatePromptPlaceholders };
 
 const db = getFirestore();
+const storage = getStorage();
+
+function getDefaultBucketName() {
+  try {
+    return storage.bucket()?.name || '';
+  } catch {
+    return '';
+  }
+}
+
+export async function computeVideoPromptHash(classId, resolvedUserPrompt, modelName) {
+  const crypto = await import('crypto');
+  const key = `${String(classId || '')}|${String(modelName || AI_MODEL)}|${String(resolvedUserPrompt || '')}`;
+  return crypto.createHash('sha256').update(key).digest('hex');
+}
 
 export function getToolsForImageAnalysis() {
   return [sendMessageToStudent, recordIrregularity, recordStudentProgress, sendMessageToTeacher, recordScreenshotAnalysis];
@@ -43,21 +59,26 @@ export async function generateWithResilience(
   fallbackModel = 'gemini-3.5-flash-lite',
   highTierFallbackModel = null
 ) {
-  const normalizeDeprecatedModel = (m) => (m === 'gemini-4-argon' ? 'gemini-4-hydrogen' : m);
+  const normalizeDeprecatedModel = (m) => assertAllowedAiModel(m, AI_MODEL);
   const modelsToTry = [normalizeDeprecatedModel(preferredModel)];
-  const normFallback = normalizeDeprecatedModel(fallbackModel);
-  if (normFallback && !modelsToTry.includes(normFallback)) {
-    modelsToTry.push(normFallback);
+  if (fallbackModel) {
+    const normFallback = normalizeDeprecatedModel(fallbackModel);
+    if (!modelsToTry.includes(normFallback)) {
+      modelsToTry.push(normFallback);
+    }
   }
-  const normHighTier = normalizeDeprecatedModel(highTierFallbackModel);
-  if (normHighTier && !modelsToTry.includes(normHighTier)) {
-    modelsToTry.push(normHighTier);
+  if (highTierFallbackModel) {
+    const normHighTier = normalizeDeprecatedModel(highTierFallbackModel);
+    if (!modelsToTry.includes(normHighTier)) {
+      modelsToTry.push(normHighTier);
+    }
   }
 
   let lastError = null;
 
   for (const modelName of modelsToTry) {
     const maxAttempts = 3;
+    let shouldTryNextModel = false;
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
         const explicitConfig = generateConfig?.config && typeof generateConfig.config === 'object' ? generateConfig.config : {};
@@ -146,15 +167,19 @@ export async function generateWithResilience(
 
         console.warn(`[AI Resilience] Attempt ${attempt}/${maxAttempts} for model ${modelName} encountered: ${msg}`);
 
-        if (!isRetryable && attempt === 1) {
-          break;
+        if (!isRetryable) {
+          throw err;
         }
 
+        shouldTryNextModel = true;
         if (attempt < maxAttempts) {
           const backoffMs = Math.min(800 * Math.pow(2, attempt - 1) + Math.random() * 400, 4000);
           await new Promise((res) => setTimeout(res, backoffMs));
         }
       }
+    }
+    if (!shouldTryNextModel) {
+      break;
     }
   }
 
@@ -174,19 +199,20 @@ export const analyzeImageFlow = ai.defineFlow(
   },
   async ({ screenshots, prompt, classId, model }, sideChannel) => {
     const callerAuth = sideChannel?.context?.auth ?? sideChannel?.auth ?? null;
-    if (callerAuth) {
-      await assertTeacherInClass(callerAuth, classId, db);
+    if (!callerAuth) {
+      throw new HttpsError('unauthenticated', 'Authentication context is required for image analysis.');
     }
-    const activeModel = model || AI_MODEL;
+    await assertTeacherInClass(callerAuth, classId, db);
+    const activeModel = assertAllowedAiModel(model, AI_MODEL);
+    const bucketName = getDefaultBucketName();
     const analysisResults = {};
     for (const [studentUid, { url, email }] of Object.entries(screenshots)) {
-      if (callerAuth && !isAdminCaller(callerAuth)) {
-        assertScopedStoragePath(url, [
-          `screenshots/${classId}/`,
-          `irregularities/${classId}/`,
-          'temp_ai/',
-        ]);
-      }
+      const normalizedPath = assertScopedStoragePath(
+        url,
+        [`screenshots/${classId}/`, `irregularities/${classId}/`, `temp_ai/${classId}/`],
+        { bucketName }
+      );
+      const safeMediaUrl = bucketName ? `gs://${bucketName}/${normalizedPath}` : normalizedPath;
       const resolvedUserPrompt = interpolatePromptPlaceholders(prompt, {
         classId,
         studentEmail: email,
@@ -194,10 +220,10 @@ export const analyzeImageFlow = ai.defineFlow(
         studentName: email,
       });
       const fullPrompt = [
-        { text: `This screen belongs to ${email} (image URL: ${url}). The class ID is ${classId}. The student UID is ${studentUid}. Analyze the screen to identify the current task (e.g., 'Question 5', 'Writing introduction'). Call the 'recordScreenshotAnalysis' tool with the identified task. Also, perform the original analysis based on the user's prompt: ${resolvedUserPrompt}` },
-        { media: { url } },
+        { text: `This screen belongs to ${email} (image URL: ${safeMediaUrl}). The class ID is ${classId}. The student UID is ${studentUid}. Analyze the screen to identify the current task (e.g., 'Question 5', 'Writing introduction'). Call the 'recordScreenshotAnalysis' tool with the identified task. Also, perform the original analysis based on the user's prompt: ${resolvedUserPrompt}` },
+        { media: { url: safeMediaUrl } },
       ];
-      const media = [{ media: { url } }];
+      const media = [{ media: { url: safeMediaUrl } }];
 
       const estimatedCost = estimateCost(fullPrompt.find(p => p.text)?.text, media, activeModel);
       const hasQuota = await checkQuota(classId, estimatedCost);
@@ -219,13 +245,17 @@ export const analyzeImageFlow = ai.defineFlow(
       }
 
       try {
-        const { response, modelUsed: actualModel } = await generateWithResilience({
-          temperature: AI_TEMPERATURE,
-          topP: AI_TOP_P,
-          prompt: fullPrompt,
-          tools: getToolsForImageAnalysis(),
-          maxToolRoundtrips: 10,
-        }, activeModel);
+        const { response, modelUsed: actualModel } = await runWithToolScope(
+          { classId, studentUid, studentEmail: email },
+          () =>
+            generateWithResilience({
+              temperature: AI_TEMPERATURE,
+              topP: AI_TOP_P,
+              prompt: fullPrompt,
+              tools: getToolsForImageAnalysis(),
+              maxToolRoundtrips: 10,
+            }, activeModel)
+        );
         console.log(`AI response usage (${actualModel}):`, response.usage);
         const usage = extractUsageTokens(response);
         const cost = calculateCost(usage, actualModel);
@@ -285,7 +315,14 @@ export const analyzeSingleVideoFlow = ai.defineFlow(
     }),
   },
   async ({ videoUrl, prompt, classId, studentUid, studentEmail, masterJobId, startTime, endTime, model, frameRate }) => {
-    const activeModel = model || AI_MODEL;
+    const activeModel = assertAllowedAiModel(model, AI_MODEL);
+    const bucketName = getDefaultBucketName();
+    const scopedVideoPath = assertScopedStoragePath(
+      videoUrl,
+      [`videos/${classId}/`, `classes/${classId}/tasks/`],
+      { bucketName }
+    );
+    const safeVideoUri = bucketName ? `gs://${bucketName}/${scopedVideoPath}` : scopedVideoPath;
     const startDate = new Date(startTime);
     const endDate = new Date(endTime);
 
@@ -320,14 +357,13 @@ export const analyzeSingleVideoFlow = ai.defineFlow(
 
     const promptText = `You are analyzing a video for a student.\nStudent Email: ${studentEmail}\nStudent UID: ${studentUid}\nClass ID: ${classId}\nLesson Start Time: ${startDate.toISOString()}\nLesson End Time: ${endDate.toISOString()}\n\nNote: The video is a condensed time-lapse screencast compiled at 1 frame per second from screenshots captured roughly every ${captureInterval} seconds (1 second of video represents ~${captureInterval} seconds or ~${intervalMinutes} minutes of real student activity). The video duration represents the student's actual active time in class. Do not record working time greater than the actual screen sharing duration captured in this video.\n\nPlease analyze the video based on the user's prompt: "${resolvedUserPrompt}"\n\nWhen you need to record information about the lesson, use the provided 'Lesson Start Time' and 'Lesson End Time' for the 'startTime' and 'endTime' parameters of the tools.\nIf you mention specific moments in the video, please provide timestamps in the format HH:MM:SS.`;
 
-    const crypto = await import('crypto');
-    const promptHash = crypto.createHash('sha256').update(promptText).digest('hex');
+    const promptHash = await computeVideoPromptHash(classId, resolvedUserPrompt, activeModel);
 
     const fullPrompt = [
-      { media: { url: videoUrl, contentType: 'video/mp4' } },
+      { media: { url: safeVideoUri, contentType: 'video/mp4' } },
       { text: promptText },
     ];
-    const media = [{ media: { url: videoUrl, contentType: 'video/mp4' } }];
+    const media = [{ media: { url: safeVideoUri, contentType: 'video/mp4' } }];
 
     const estimatedCost = estimateCost(fullPrompt.find(p => p.text)?.text, media, activeModel);
     const hasQuota = await checkQuota(classId, estimatedCost);
@@ -352,13 +388,17 @@ export const analyzeSingleVideoFlow = ai.defineFlow(
     try {
       const tools = getToolsForVideoAnalysis();
 
-      const { response, modelUsed: actualModel } = await generateWithResilience({
-        temperature: AI_TEMPERATURE,
-        topP: AI_TOP_P,
-        prompt: fullPrompt,
-        tools: tools,
-        maxToolRoundtrips: 10,
-      }, activeModel);
+      const { response, modelUsed: actualModel } = await runWithToolScope(
+        { classId, studentUid, studentEmail },
+        () =>
+          generateWithResilience({
+            temperature: AI_TEMPERATURE,
+            topP: AI_TOP_P,
+            prompt: fullPrompt,
+            tools: tools,
+            maxToolRoundtrips: 10,
+          }, activeModel)
+      );
       console.log(`AI video response usage (${actualModel}):`, response.usage);
       const usage = extractUsageTokens(response);
       const cost = calculateCost(usage, actualModel);
@@ -412,20 +452,27 @@ export const analyzeAllImagesFlow = ai.defineFlow(
   },
   async ({ screenshots, prompt, classId, model }, sideChannel) => {
     const callerAuth = sideChannel?.context?.auth ?? sideChannel?.auth ?? null;
-    if (callerAuth) {
-      await assertTeacherInClass(callerAuth, classId, db);
+    if (!callerAuth) {
+      throw new HttpsError('unauthenticated', 'Authentication context is required for batch image analysis.');
     }
-    const activeModel = model || AI_MODEL;
-    if (callerAuth && !isAdminCaller(callerAuth)) {
-      for (const { url } of Object.values(screenshots)) {
-        assertScopedStoragePath(url, [
-          `screenshots/${classId}/`,
-          `irregularities/${classId}/`,
-          'temp_ai/',
-        ]);
-      }
+    await assertTeacherInClass(callerAuth, classId, db);
+    const activeModel = assertAllowedAiModel(model, AI_MODEL);
+    const bucketName = getDefaultBucketName();
+    const safeScreenshots = {};
+    const studentEmailsByUid = {};
+    for (const [uid, entry] of Object.entries(screenshots)) {
+      const normalizedPath = assertScopedStoragePath(
+        entry.url,
+        [`screenshots/${classId}/`, `irregularities/${classId}/`, `temp_ai/${classId}/`],
+        { bucketName }
+      );
+      safeScreenshots[uid] = {
+        email: entry.email,
+        url: bucketName ? `gs://${bucketName}/${normalizedPath}` : normalizedPath,
+      };
+      studentEmailsByUid[uid] = entry.email;
     }
-    const imageParts = Object.entries(screenshots).flatMap(([studentUid, { url, email }]) => (
+    const imageParts = Object.entries(safeScreenshots).flatMap(([studentUid, { url, email }]) => (
       [
         { text: `The following image is the screen shot from ${email} (student UID: ${studentUid}, image URL: ${url}):` },
         { media: { url } },
@@ -437,7 +484,7 @@ export const analyzeAllImagesFlow = ai.defineFlow(
       { text: `The class ID is ${classId}. ${prompt}` },
     ];
 
-    const media = Object.values(screenshots).map(s => ({ media: { url: s.url } }));
+    const media = Object.values(safeScreenshots).map(s => ({ media: { url: s.url } }));
 
     const estimatedCost = estimateCost(fullPrompt.find(p => p.text)?.text, media, activeModel);
     const hasQuota = await checkQuota(classId, estimatedCost);
@@ -456,16 +503,20 @@ export const analyzeAllImagesFlow = ai.defineFlow(
     }
 
     try {
-      const numScreenshots = Object.keys(screenshots).length;
+      const numScreenshots = Object.keys(safeScreenshots).length;
       const maxToolRoundtrips = Math.max(5, numScreenshots * 3);
 
-      const { response, modelUsed: actualModel } = await generateWithResilience({
-        temperature: AI_TEMPERATURE,
-        topP: AI_TOP_P,
-        prompt: fullPrompt,
-        tools: getToolsForImageAnalysis(),
-        maxToolRoundtrips,
-      }, activeModel);
+      const { response, modelUsed: actualModel } = await runWithToolScope(
+        { classId, allowedStudentUids: Object.keys(safeScreenshots), studentEmailsByUid },
+        () =>
+          generateWithResilience({
+            temperature: AI_TEMPERATURE,
+            topP: AI_TOP_P,
+            prompt: fullPrompt,
+            tools: getToolsForImageAnalysis(),
+            maxToolRoundtrips,
+          }, activeModel)
+      );
       console.log(`AI all-images response usage (${actualModel}):`, response.usage);
       const usage = extractUsageTokens(response);
       const cost = calculateCost(usage, actualModel);
@@ -520,16 +571,18 @@ export const analyzeFaceFallbackFlow = ai.defineFlow(
   },
   async ({ classId, studentUid, studentEmail, webcamUrl, screenUrl, model }, sideChannel) => {
     const callerAuth = sideChannel?.context?.auth ?? sideChannel?.auth ?? null;
+    if (!callerAuth) {
+      throw new HttpsError('unauthenticated', 'Authentication context is required for face fallback analysis.');
+    }
     const classDoc = await db.collection('classes').doc(classId).get();
     if (!classDoc.exists) {
-      if (callerAuth && !isAdminCaller(callerAuth)) {
-        throw new HttpsError('permission-denied', 'Caller is not authorized for face fallback in this class.');
-      }
-      return { faceStatus: 'error', error: `Class ${classId} does not exist.` };
+      throw new HttpsError('permission-denied', 'Caller is not authorized for face fallback in this class.');
     }
     const classData = classDoc.data() || {};
-    let isTeacherOrAdmin = !callerAuth || isAdminCaller(callerAuth);
-    if (callerAuth && !isAdminCaller(callerAuth)) {
+    const bucketName = getDefaultBucketName();
+    let isTeacherOrAdmin = isAdminCaller(callerAuth);
+    let safeWebcamUrl;
+    if (!isTeacherOrAdmin) {
       const authorizedTeacher = isTeacherInClassData(classData, callerAuth);
       const authorizedSelfStudent = isStudentInClassData(classData, callerAuth) && studentUid === callerAuth.uid;
       if (!authorizedTeacher && !authorizedSelfStudent) {
@@ -537,12 +590,20 @@ export const analyzeFaceFallbackFlow = ai.defineFlow(
       }
       isTeacherOrAdmin = authorizedTeacher;
       const allowedImagePrefixes = authorizedTeacher
-        ? [`screenshots/${classId}/`, `irregularities/${classId}/`, 'temp_ai/']
-        : [`temp_ai/fallback_${callerAuth.uid}_`, `screenshots/${classId}/${callerAuth.uid}/`, `irregularities/${classId}/${callerAuth.uid}/`];
-      assertScopedStoragePath(webcamUrl, allowedImagePrefixes);
+        ? [`screenshots/${classId}/`, `irregularities/${classId}/`, `temp_ai/${classId}/`, 'temp_ai/fallback_']
+        : [`temp_ai/${classId}/fallback_${callerAuth.uid}_`, `temp_ai/fallback_${callerAuth.uid}_`, `screenshots/${classId}/${callerAuth.uid}/`, `irregularities/${classId}/${callerAuth.uid}/`];
+      const normWebcam = assertScopedStoragePath(webcamUrl, allowedImagePrefixes, { bucketName });
+      safeWebcamUrl = bucketName ? `gs://${bucketName}/${normWebcam}` : normWebcam;
       if (screenUrl) {
-        assertScopedStoragePath(screenUrl, allowedImagePrefixes);
+        assertScopedStoragePath(screenUrl, allowedImagePrefixes, { bucketName });
       }
+    } else {
+      const normWebcam = assertScopedStoragePath(
+        webcamUrl,
+        [`screenshots/${classId}/`, `irregularities/${classId}/`, `temp_ai/${classId}/`, 'temp_ai/fallback_'],
+        { bucketName }
+      );
+      safeWebcamUrl = bucketName ? `gs://${bucketName}/${normWebcam}` : normWebcam;
     }
     if (!classData.enableCloudFallback) {
       return {
@@ -551,16 +612,19 @@ export const analyzeFaceFallbackFlow = ai.defineFlow(
       };
     }
 
-    const activeModel = (isTeacherOrAdmin && model) ? model : (classData.aiModel || AI_MODEL);
-    const media = [{ media: { url: webcamUrl } }];
+    const effectiveStudentEmail = isTeacherOrAdmin
+      ? (studentEmail || '')
+      : (callerAuth.token?.email || '');
+    const activeModel = assertAllowedAiModel((isTeacherOrAdmin && model) ? model : (classData.aiModel || AI_MODEL), AI_MODEL);
+    const media = [{ media: { url: safeWebcamUrl } }];
     let promptText = classData.liveImagePrompt?.promptText;
     if (promptText) {
       promptText = promptText
-        .replace(/\{\{studentEmail\}\}/g, studentEmail || '')
+        .replace(/\{\{studentEmail\}\}/g, effectiveStudentEmail)
         .replace(/\{\{studentUid\}\}/g, studentUid || '')
         .replace(/\{\{classId\}\}/g, classId || '');
     } else {
-      promptText = `Analyze this classroom invigilation webcam photo of student ${studentEmail} (UID: ${studentUid}, class: ${classId}).
+      promptText = `Analyze this classroom invigilation webcam photo of student ${effectiveStudentEmail} (UID: ${studentUid}, class: ${classId}).
 Determine the student's face presence and gaze orientation.
 Rules:
 1. Is there a human face present? If no face is visible, status is 'no_face'.
@@ -578,7 +642,7 @@ Respond ONLY with valid JSON in this exact structure:
 
     const fullPrompt = [
       { text: promptText },
-      { media: { url: webcamUrl } }
+      { media: { url: safeWebcamUrl } }
     ];
 
     const estimatedCost = estimateCost(promptText, media, activeModel);
@@ -588,11 +652,11 @@ Respond ONLY with valid JSON in this exact structure:
       await logJob({
         classId,
         studentUid,
-        studentEmail,
+        studentEmail: effectiveStudentEmail,
         jobType: 'cloudFallbackFaceAnalysis',
         status: 'blocked-by-quota',
         promptText,
-        mediaPaths: [webcamUrl],
+        mediaPaths: [safeWebcamUrl],
         cost: 0,
         modelUsed: activeModel,
       });
@@ -626,23 +690,26 @@ Respond ONLY with valid JSON in this exact structure:
         }
       }
 
+      const VALID_FACE_STATUSES = new Set(['normal', 'looking_away', 'no_face', 'multiple_faces', 'analysis_error']);
+      const normalizedFaceStatus = VALID_FACE_STATUSES.has(parsed?.faceStatus) ? parsed.faceStatus : 'analysis_error';
+
       await logJob({
         classId,
         studentUid,
-        studentEmail,
+        studentEmail: effectiveStudentEmail,
         jobType: 'cloudFallbackFaceAnalysis',
         status: 'completed',
         promptText,
-        mediaPaths: [webcamUrl],
+        mediaPaths: [safeWebcamUrl],
         usage,
         cost,
         modelUsed: actualModel,
-        result: JSON.stringify(parsed),
+        result: JSON.stringify({ ...parsed, faceStatus: normalizedFaceStatus }),
       });
 
       return {
-        faceStatus: parsed.faceStatus || 'normal',
-        confidence: parsed.confidence || 1.0,
+        faceStatus: normalizedFaceStatus,
+        confidence: normalizedFaceStatus === 'analysis_error' ? 0 : (parsed.confidence ?? 0.5),
         reason: parsed.reason || '',
         cost,
       };
@@ -650,11 +717,11 @@ Respond ONLY with valid JSON in this exact structure:
       await logJob({
         classId,
         studentUid,
-        studentEmail,
+        studentEmail: effectiveStudentEmail,
         jobType: 'cloudFallbackFaceAnalysis',
         status: 'failed',
         promptText,
-        mediaPaths: [webcamUrl],
+        mediaPaths: [safeWebcamUrl],
         cost: 0,
         modelUsed: activeModel,
         errorDetails: error.message,
@@ -689,9 +756,14 @@ export const analyzeAudioFlow = ai.defineFlow(
   },
   async ({ audioUrl = '', transcript = '', classId, studentUid, studentEmail = '', prompt = '', model, diarization = true }, sideChannel) => {
     const callerAuth = sideChannel?.context?.auth ?? sideChannel?.auth ?? null;
+    if (!callerAuth) {
+      throw new HttpsError('unauthenticated', 'Authentication context is required for audio analysis.');
+    }
+    const bucketName = getDefaultBucketName();
     let classData = null;
-    let isTeacherOrAdmin = !callerAuth || isAdminCaller(callerAuth);
-    if (callerAuth && !isAdminCaller(callerAuth)) {
+    let isTeacherOrAdmin = isAdminCaller(callerAuth);
+    let safeAudioUrl = '';
+    if (!isTeacherOrAdmin) {
       const classSnap = await db.collection('classes').doc(classId).get();
       classData = classSnap?.exists ? (classSnap.data() || {}) : null;
       const authorizedTeacher = classData && isTeacherInClassData(classData, callerAuth);
@@ -700,37 +772,55 @@ export const analyzeAudioFlow = ai.defineFlow(
         throw new HttpsError('permission-denied', 'Caller is not authorized to analyze audio for this student in this class.');
       }
       isTeacherOrAdmin = Boolean(authorizedTeacher);
+      if (!isTeacherOrAdmin && !classData?.enableAudioCapture && !classData?.enableAudioInvigilation) {
+        throw new HttpsError('failed-precondition', 'Audio analysis is not enabled for this class.');
+      }
       if (audioUrl && audioUrl.trim()) {
         const allowedAudioPrefixes = authorizedTeacher
           ? [`audio/${classId}/`, `recordings/${classId}/`, `irregularities/${classId}/`, `projectMeetings/${classId}/`]
           : [`audio/${classId}/${callerAuth.uid}/`, `irregularities/${classId}/${callerAuth.uid}/`];
-        assertScopedStoragePath(audioUrl, allowedAudioPrefixes);
+        const normAudio = assertScopedStoragePath(audioUrl, allowedAudioPrefixes, { bucketName });
+        safeAudioUrl = bucketName ? `gs://${bucketName}/${normAudio}` : normAudio;
       }
+    } else if (audioUrl && audioUrl.trim()) {
+      const normAudio = assertScopedStoragePath(
+        audioUrl,
+        [`audio/${classId}/`, `recordings/${classId}/`, `irregularities/${classId}/`, `projectMeetings/${classId}/`],
+        { bucketName }
+      );
+      safeAudioUrl = bucketName ? `gs://${bucketName}/${normAudio}` : normAudio;
     }
-    // Students cannot override model or system prompt; pin to class/server defaults
+    // Students cannot override model, system prompt, or send unbounded transcript payloads
     const effectivePrompt = isTeacherOrAdmin
       ? prompt
       : (classData?.liveAudioPrompt?.promptText || classData?.sessionAudioPrompt?.promptText || '');
-    const transcribeModel = (isTeacherOrAdmin && model) ? model : (AI_TRANSCRIBE_MODEL || 'gemini-3.5-transcribe');
-    const reasoningModel = AI_MODEL || 'gemini-3.5-flash-lite';
-    const suppliedTranscript = transcript.trim();
+    const transcribeModel = assertAllowedAiModel((isTeacherOrAdmin && model) ? model : (AI_TRANSCRIBE_MODEL || 'gemini-3.5-transcribe'), AI_TRANSCRIBE_MODEL);
+    const reasoningModel = assertAllowedAiModel(AI_MODEL || 'gemini-3.5-flash-lite', AI_MODEL);
+    const rawSuppliedTranscript = (transcript || '').trim();
+    if (!isTeacherOrAdmin && rawSuppliedTranscript.length > 8000) {
+      throw new HttpsError('invalid-argument', 'Transcript exceeds maximum permitted length (8000 characters).');
+    }
+    const suppliedTranscript = rawSuppliedTranscript;
+    const effectiveStudentEmail = isTeacherOrAdmin
+      ? (studentEmail || '')
+      : (callerAuth.token?.email || '');
 
     const transcribePrompt = `Transcribe this student audio recording verbatim in its original spoken language (Cantonese, Mandarin, or English) with speaker diarization timestamps (e.g., [00:05] Speaker 1: ...). If there is background silence or no intelligible speech, output [NO_SPEECH_DETECTED].`;
 
     const estimatedCost = suppliedTranscript
       ? estimateCost(`${effectivePrompt}\n${suppliedTranscript}`, [], reasoningModel) + 0.0001
-      : estimateCost(transcribePrompt, [{ media: { url: audioUrl } }], transcribeModel) + 0.0001;
+      : estimateCost(transcribePrompt, [{ media: { url: safeAudioUrl } }], transcribeModel) + 0.0001;
     const hasQuota = await checkQuota(classId, estimatedCost);
 
     if (!hasQuota) {
       await logJob({
         classId,
         studentUid,
-        studentEmail,
+        studentEmail: effectiveStudentEmail,
         jobType: 'analyzeAudio',
         status: 'blocked-by-quota',
         promptText: suppliedTranscript ? prompt : transcribePrompt,
-        mediaPaths: audioUrl ? [audioUrl] : [],
+        mediaPaths: safeAudioUrl ? [safeAudioUrl] : [],
         cost: 0,
         modelUsed: suppliedTranscript ? reasoningModel : transcribeModel,
       });
@@ -749,7 +839,7 @@ export const analyzeAudioFlow = ai.defineFlow(
           temperature: 0.1,
           prompt: [
             { text: transcribePrompt },
-            { media: { url: audioUrl } },
+            { media: { url: safeAudioUrl } },
           ],
         }, transcribeModel);
         const transcribeResponse = transcription.response;
@@ -790,12 +880,12 @@ export const analyzeAudioFlow = ai.defineFlow(
               .replace(/\{\{transcript\}\}/g, rawTranscript)
               .replace(/\{\{classId\}\}/g, classId)
               .replace(/\{\{studentUid\}\}/g, studentUid)
-              .replace(/\{\{studentEmail\}\}/g, studentEmail || '');
+              .replace(/\{\{studentEmail\}\}/g, effectiveStudentEmail);
           } else {
             reasoningPrompt = `${customPromptText}
 
-Class ID: ${classId}. Student UID: ${studentUid}. Student Email: ${studentEmail}.
-Audio Source: ${audioUrl}.
+Class ID: ${classId}. Student UID: ${studentUid}. Student Email: ${effectiveStudentEmail}.
+Audio Source: ${safeAudioUrl}.
 
 Audio Transcript:
 """
@@ -804,8 +894,8 @@ ${rawTranscript}
           }
         } else {
           reasoningPrompt = `You are an AI Classroom Invigilator analyzing a student audio recording transcript during an exam.
-Class ID: ${classId}. Student UID: ${studentUid}. Student Email: ${studentEmail}.
-Audio Source: ${audioUrl}.
+Class ID: ${classId}. Student UID: ${studentUid}. Student Email: ${effectiveStudentEmail}.
+Audio Source: ${safeAudioUrl}.
 
 Audio Transcript:
 """
@@ -819,9 +909,14 @@ Instructions:
         }
 
         const scopedStudentUid = isTeacherOrAdmin ? studentUid : (callerAuth?.uid || studentUid);
-        const scopedStudentEmail = isTeacherOrAdmin ? studentEmail : (callerAuth?.token?.email || studentEmail);
+        const scopedStudentEmail = effectiveStudentEmail;
         const { response: reasoningResponse, modelUsed: usedReasoningModel } = await runWithToolScope(
-          { classId, studentUid: scopedStudentUid, studentEmail: scopedStudentEmail },
+          {
+            classId,
+            studentUid: scopedStudentUid,
+            studentEmail: scopedStudentEmail,
+            allowAudioAuditWrite: isTeacherOrAdmin,
+          },
           () =>
             generateWithResilience({
               temperature: AI_TEMPERATURE,
@@ -845,11 +940,11 @@ Instructions:
       await logJob({
         classId,
         studentUid,
-        studentEmail,
+        studentEmail: effectiveStudentEmail,
         jobType: 'analyzeAudio',
         status: 'completed',
         promptText: transcribePrompt,
-        mediaPaths: [audioUrl],
+        mediaPaths: safeAudioUrl ? [safeAudioUrl] : [],
         usage: {
           inputTokens: combinedInputTokens,
           outputTokens: combinedOutputTokens,
@@ -873,11 +968,11 @@ Instructions:
       await logJob({
         classId,
         studentUid,
-        studentEmail,
+        studentEmail: effectiveStudentEmail,
         jobType: 'analyzeAudio',
         status: 'failed',
         promptText: suppliedTranscript ? prompt : transcribePrompt,
-        mediaPaths: audioUrl ? [audioUrl] : [],
+        mediaPaths: safeAudioUrl ? [safeAudioUrl] : [],
         cost: 0,
         modelUsed: suppliedTranscript ? reasoningModel : transcribeModel,
         errorDetails: error.message,

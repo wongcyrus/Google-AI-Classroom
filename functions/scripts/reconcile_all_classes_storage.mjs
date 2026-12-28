@@ -2,7 +2,18 @@ import { initializeApp, getApps } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { recalculateStorageUsageInternal } from '../storage_triggers/storageQuota.js';
 
-const projectId = process.argv[2] || process.env.GCLOUD_PROJECT || 'it114115-2627';
+const argv = process.argv.slice(2);
+const projectId = argv.find((a) => !a.startsWith('-'));
+if (!projectId || !/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(projectId)) {
+  console.error('❌ ERROR: Explicit target project ID required (no prod default fallback).');
+  console.error('   Usage: node functions/scripts/reconcile_all_classes_storage.mjs <projectId> [--confirm-production]');
+  process.exit(1);
+}
+const isProd = projectId === 'it114115-2627' || (!projectId.includes('dev') && !projectId.includes('test'));
+if (isProd && !argv.includes('--confirm-production')) {
+  console.error(`🛑 PRODUCTION SAFETY LOCK: '${projectId}' is PRODUCTION. Pass --confirm-production to proceed.`);
+  process.exit(1);
+}
 const storageBucket = `${projectId}.firebasestorage.app`;
 
 if (getApps().length === 0) {

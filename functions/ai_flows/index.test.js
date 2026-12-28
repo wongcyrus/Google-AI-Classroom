@@ -303,9 +303,13 @@ describe('AI Flows Index Callables and Dispatches (functions/ai_flows/index.mjs)
       );
     });
 
-    it('generateQuestionBankAi enforces teacher role and delegates', async () => {
+    it('generateQuestionBankAi enforces teacher role, requires classId, and delegates', async () => {
       await expect(
-        generateQuestionBankAi({ auth: { uid: 's1', token: { role: 'student', email_verified: true } }, data: {} })
+        generateQuestionBankAi({ auth: { uid: 't1', token: { role: 'teacher', email_verified: true } }, data: {} })
+      ).rejects.toThrow(/classId is required/);
+
+      await expect(
+        generateQuestionBankAi({ auth: { uid: 's1', token: { role: 'student', email_verified: true } }, data: { classId: 'C1' } })
       ).rejects.toThrow(/Only teachers/);
 
       const res = await generateQuestionBankAi({
@@ -522,7 +526,7 @@ describe('AI Flows Index Callables and Dispatches (functions/ai_flows/index.mjs)
       expect(pinRes).toEqual({ verified: true });
     });
 
-    it('toggleStudentPasskeyExemption allows teacher for enrolled student and rejects others', async () => {
+    it('toggleStudentPasskeyExemption restricts global permanent exemptions strictly to system administrators', async () => {
       await expect(
         toggleStudentPasskeyExemption({ auth: null, data: {} })
       ).rejects.toThrow(/authenticated/);
@@ -532,10 +536,17 @@ describe('AI Flows Index Callables and Dispatches (functions/ai_flows/index.mjs)
           auth: { uid: 's1', token: { role: 'student', email_verified: true } },
           data: { classId: 'C1', studentUid: 's1' },
         })
-      ).rejects.toThrow(/Only teachers/);
+      ).rejects.toThrow(/Only system administrators/);
+
+      await expect(
+        toggleStudentPasskeyExemption({
+          auth: { uid: 't1', token: { role: 'teacher', email_verified: true } },
+          data: { classId: 'C1', studentUid: 's1', exempt: true },
+        })
+      ).rejects.toThrow(/Only system administrators/);
 
       const res = await toggleStudentPasskeyExemption({
-        auth: { uid: 't1', token: { role: 'teacher', email_verified: true } },
+        auth: { uid: 'admin_1', token: { role: 'admin', email_verified: true } },
         data: { classId: 'C1', studentUid: 's1', exempt: true },
       });
       expect(res).toEqual({ exempt: true });

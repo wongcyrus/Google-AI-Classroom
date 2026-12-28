@@ -7,7 +7,7 @@ import { doc } from 'firebase/firestore';
 import { functions, db, auth } from '../../firebase-config';
 import { subscribeDocShared } from '../../utils/sharedFirestoreListeners';
 import { isHandheldPhone } from '../../utils/browserDetection';
-import { isTeacherEmail, isStudentEmail } from '../../utils/domainConfig';
+import { isStudentEmail } from '../../utils/domainConfig';
 import { useStudentClassSchedule } from '../../hooks/useStudentClassSchedule';
 import { getAccountDisplayLabel } from '../../utils/studentDisplayUtils';
 import './passkey.css';
@@ -48,9 +48,9 @@ const PasskeyEnforcementGate = ({ user, classId: propClassId, role, children }) 
   const [selectedClassId, setSelectedClassId] = useState('');
   const isMobile = isHandheldPhone();
 
-  // If role is teacher, or teacher email, bypass gate entirely
-  const isTeacher = role === 'teacher' || isTeacherEmail(user?.email);
-  const isStudent = !isTeacher && (role === 'student' || isStudentEmail(user?.email));
+  // Derive role strictly from authoritative custom claim `role` prop (never fail open via client email heuristic)
+  const isTeacher = role === 'teacher' || role === 'admin';
+  const isStudent = !isTeacher && Boolean(user?.uid) && (role === 'student' || (!role && isStudentEmail(user?.email)));
 
   const { userClasses = [], currentActiveClassId } = useStudentClassSchedule(isStudent ? user : null);
 

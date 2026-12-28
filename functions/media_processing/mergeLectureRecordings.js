@@ -376,10 +376,12 @@ export async function executeMergeLectureRecordings(
   try {
     ensureFfmpegPath();
 
+    const ALLOWED_MEDIA_EXTS = new Set(['.webm', '.mp4', '.mkv', '.m4a', '.mp3']);
     // 4. Download video clips to /tmp
     for (let i = 0; i < recordingsToMerge.length; i++) {
       const rec = recordingsToMerge[i];
-      const ext = path.extname(rec.storagePath) || '.webm';
+      const rawExt = path.extname(rec.storagePath || '').toLowerCase();
+      const ext = ALLOWED_MEDIA_EXTS.has(rawExt) ? rawExt : '.webm';
       const localVideoPath = path.join(workDir, `clip_${i}${ext}`);
 
       await bucket.file(rec.storagePath).download({ destination: localVideoPath });
@@ -419,8 +421,13 @@ export async function executeMergeLectureRecordings(
       alignedFiles.push(...downloadedFiles);
     }
 
-    // 5. Generate ffmpeg concat list file
+    // 5. Generate ffmpeg concat list file (reject control characters / newlines before writing under -safe 0)
     const concatListPath = path.join(workDir, 'concat_list.txt');
+    for (const f of alignedFiles) {
+      if (/[\r\n\0]/.test(f)) {
+        throw new Error(`Unsafe control character in media file path: ${f}`);
+      }
+    }
     const concatContent = alignedFiles.map((f) => `file '${f.replace(/'/g, "'\\''")}'`).join('\n');
     fs.writeFileSync(concatListPath, concatContent, 'utf-8');
 
@@ -588,6 +595,7 @@ export async function executeMergeLectureRecordings(
             sessionId: combinedSessionId,
             durationSeconds: String(Math.round(durationSeconds)),
             isCombined: 'true',
+            isExam: isExamSession ? 'true' : 'false',
           },
         },
       });
@@ -702,14 +710,10 @@ export async function executeMergeLectureRecordings(
         }
       }
       if (typeof destVideoFile.getMetadata === 'function') {
-        try {
-          const [metadata] = await destVideoFile.getMetadata();
-          const remoteSize = Number(metadata?.size || 0);
-          if (remoteSize > 0 && remoteSize < 1024) {
-            throw new Error(`Integrity check failed: merged video in Cloud Storage is suspiciously small (${remoteSize} bytes). Segment deletion aborted.`);
-          }
-        } catch (metaErr) {
-          if (metaErr.message?.includes('Integrity check failed')) throw metaErr;
+        const [metadata] = await destVideoFile.getMetadata();
+        const remoteSize = Number(metadata?.size ?? 0);
+        if (!Number.isFinite(remoteSize) || remoteSize < 1024) {
+          throw new Error(`Integrity check failed: merged video in Cloud Storage is empty or suspiciously small (${remoteSize} bytes). Segment deletion aborted.`);
         }
       }
     }
@@ -838,6 +842,7 @@ export const mergeLectureRecordings = onCall(
   {
     region: FUNCTION_REGION,
     cors: CORS_ORIGINS,
+    enforceAppCheck: true,
     memory: '4GiB',
     timeoutSeconds: 540,
   },
@@ -875,15 +880,42 @@ export const processLectureMergeJob = onDocumentCreated(
     await jobRef.update({ status: 'processing', startedAt: FieldValue.serverTimestamp() });
 
     try {
+      if (Array.isArray(jobData.recordingIds) && jobData.recordingIds.length > 240) {
+        throw new Error('recordingIds exceeds maximum allowed batch size (240).');
+      }
+
+      // Build verified caller auth: only system-scheduled auto-merge jobs (never client-creatable in rules)
+      // may use the internal scheduler identity; client-created jobs MUST verify requesterUid via Admin Auth.
+      let mergeAuth;
+      if (jobData.triggeredBy === 'scheduled_auto_merge' && !jobData.requesterUid) {
+        mergeAuth = {
+          uid: 'system-scheduler',
+          token: { role: 'admin', email: 'system-scheduler@service.internal', email_verified: true },
+        };
+      } else if (jobData.requesterUid && typeof jobData.requesterUid === 'string') {
+        const { getAuth } = await import('firebase-admin/auth');
+        const userRecord = await getAuth().getUser(jobData.requesterUid);
+        if (userRecord.disabled) {
+          throw new Error(`Requester ${jobData.requesterUid} account is disabled.`);
+        }
+        mergeAuth = {
+          uid: userRecord.uid,
+          token: {
+            role: userRecord.customClaims?.role || '',
+            email: userRecord.email || '',
+            email_verified: userRecord.emailVerified === true,
+          },
+        };
+      } else {
+        throw new Error('Unauthorized lectureMergeJob: valid requesterUid is required.');
+      }
+
       const result = await executeMergeLectureRecordings({
         classId: jobData.classId,
         recordingIds: jobData.recordingIds,
         sessionGroupId: jobData.sessionGroupId,
         customTitle: jobData.customTitle,
-        auth: {
-          uid: 'system-scheduler',
-          token: { role: 'admin', email: 'system-scheduler@service.internal' },
-        },
+        auth: mergeAuth,
       });
 
       await jobRef.update({

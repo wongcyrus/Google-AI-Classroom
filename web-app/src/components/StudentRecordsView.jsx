@@ -28,6 +28,7 @@ import {
   isPrivacyModeActive,
   usePrivacyMode,
 } from '../utils/studentDisplayUtils';
+import { toSafeMediaUrl } from '../utils/safeUrl';
 import './StudentRecordsView.css';
 
 export const generateStudentMeetingMarkdownMinutes = (m, options = {}) => {
@@ -3220,9 +3221,9 @@ const StudentRecordsView = ({ user }) => {
                               {(m.photos || []).map((p, pIdx) => (
                                 <div key={p.photoId || pIdx} className="media-chip photo">
                                   <span>📸 {p.label || `Photo ${pIdx + 1}`}</span>
-                                  {p.downloadUrl && (
+                                  {toSafeMediaUrl(p.downloadUrl) && (
                                     <a
-                                      href={p.downloadUrl}
+                                      href={toSafeMediaUrl(p.downloadUrl)}
                                       target="_blank"
                                       rel="noopener noreferrer"
                                       className="action-btn-sm action-btn-secondary"

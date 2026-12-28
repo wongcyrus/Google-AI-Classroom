@@ -125,6 +125,13 @@ describe('property_processing handleProcessPropertyUpload authorization', () => 
   it('processes upload cleanly when requester is assigned teacher on class document', async () => {
     const { mockDb, mockAuth, mockLogger, makeEvent, updates, batchSets } = createDeps({
       classData: { ownerUid: 'teacher_1', students: { s1: 's1@stu.vtc.edu.hk' } },
+      requesterRecord: {
+        uid: 'teacher_1',
+        email: 'teacher1@vtc.edu.hk',
+        emailVerified: true,
+        disabled: false,
+        customClaims: { role: 'teacher' },
+      },
     });
 
     await handleProcessPropertyUpload(

@@ -235,8 +235,12 @@ describe('googleDriveService', () => {
   });
 
   describe('uploadTextFileToGoogleDrive', () => {
-    it('uploads text file using multipart endpoint and sets permission to public', async () => {
+    it('uploads text file privately by default and only sets public permission when makePublic is explicitly true', async () => {
       global.fetch = vi.fn()
+        .mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({ id: 'file_vtt_private', name: 'subtitles_priv.vtt' }),
+        })
         .mockResolvedValueOnce({
           ok: true,
           json: async () => ({ id: 'file_vtt_123', name: 'subtitles_en.vtt' }),
@@ -246,12 +250,24 @@ describe('googleDriveService', () => {
           json: async () => ({ id: 'perm_sub_123', role: 'reader', type: 'anyone' }),
         });
 
+      const privRes = await uploadTextFileToGoogleDrive({
+        accessToken: 'tok_upload_vtt',
+        textContent: 'WEBVTT\n\nPrivate',
+        fileName: 'subtitles_priv.vtt',
+        mimeType: 'text/vtt',
+        folderId: 'folder_sub_999',
+      });
+      expect(privRes.fileId).toBe('file_vtt_private');
+      expect(global.fetch).toHaveBeenCalledTimes(1);
+
+      global.fetch.mockClear();
       const res = await uploadTextFileToGoogleDrive({
         accessToken: 'tok_upload_vtt',
         textContent: 'WEBVTT\n\n1\n00:00:01.000 --> 00:00:04.000\nHello students',
         fileName: 'subtitles_en.vtt',
         mimeType: 'text/vtt',
         folderId: 'folder_sub_999',
+        makePublic: true,
       });
 
       expect(res.fileId).toBe('file_vtt_123');

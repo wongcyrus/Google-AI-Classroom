@@ -153,8 +153,24 @@ export async function executeMergeStudentSessionAudio(
   const downloadedFiles = [];
   const transcripts = [];
 
+  const ALLOWED_AUDIO_EXTS = new Set(['.webm', '.mp3', '.m4a', '.ogg', '.wav']);
+  const isScopedStudentAudioPath = (rawPath) => {
+    if (typeof rawPath !== 'string') return false;
+    const clean = rawPath.trim().replace(/^\/+/, '');
+    if (!clean || clean.includes('..') || clean.includes('\\') || clean.includes('\0') || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(clean)) {
+      return false;
+    }
+    if (clean.startsWith(`audio/${classId}/${studentUid}/`)) {
+      return true;
+    }
+    // Also permit date-partitioned paths strictly scoped to this class and student: audio/<classId>/YYYY-MM-DD/<studentUid>/<file>
+    const escapedClass = String(classId).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const escapedUid = String(studentUid).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(`^audio/${escapedClass}/\\d{4}-\\d{2}-\\d{2}/${escapedUid}/[^/]+$`).test(clean);
+  };
+
   try {
-    // 4. Download valid audio chunks and collect transcripts
+    // 4. Download valid, strictly scoped audio chunks and collect transcripts
     for (let i = 0; i < uniqueClips.length; i++) {
       const clip = uniqueClips[i];
       if (clip.transcript && typeof clip.transcript === 'string' && clip.transcript.trim()) {
@@ -162,13 +178,19 @@ export async function executeMergeStudentSessionAudio(
       }
 
       const storagePath = clip.audioPath;
-      if (!storagePath) continue;
+      if (!storagePath || !isScopedStudentAudioPath(storagePath)) {
+        if (storagePath) {
+          console.warn(`[mergeStudentSessionAudio] Blocked out-of-scope audio path: ${storagePath}`);
+        }
+        continue;
+      }
 
-      const ext = path.extname(storagePath) || '.webm';
+      const rawExt = path.extname(storagePath).toLowerCase();
+      const ext = ALLOWED_AUDIO_EXTS.has(rawExt) ? rawExt : '.webm';
       const localChunkPath = path.join(tmpDir, `chunk_${String(i).padStart(4, '0')}${ext}`);
 
       try {
-        const fileObj = bucket.file(storagePath);
+        const fileObj = bucket.file(storagePath.trim().replace(/^\/+/, ''));
         const [exists] = await fileObj.exists();
         if (!exists) continue;
 
@@ -288,8 +310,12 @@ export async function executeMergeStudentSessionAudio(
         for (const docData of routineDocsToPurge) {
           const sPath = docData.audioPath || docData.storagePath;
           if (sPath && sPath !== destinationPath) {
+            if (!isScopedStudentAudioPath(sPath)) {
+              console.warn(`[mergeStudentSessionAudio] Blocked out-of-scope storage delete: ${sPath}`);
+              continue;
+            }
             try {
-              const fileObj = bucket.file(sPath);
+              const fileObj = bucket.file(sPath.trim().replace(/^\/+/, ''));
               if (fileObj && typeof fileObj.delete === 'function') {
                 await fileObj.delete({ ignoreNotFound: true }).catch(() => {});
               }
@@ -337,6 +363,7 @@ export async function executeMergeStudentSessionAudio(
 export const mergeStudentSessionAudio = onCall({
   region: FUNCTION_REGION,
   cors: CORS_ORIGINS,
+  enforceAppCheck: true,
   memory: '512MiB',
   timeoutSeconds: 300,
 }, async (request) => {

@@ -134,8 +134,8 @@ describe('dynamic pricing cache and getModelPricing', () => {
       'custom-model': { input: 1.0, output: 5.0 },
     });
     expect(getModelPricing('custom-model')).toEqual({ input: 1.0, output: 5.0 });
-    // Falls back to default when model not found in cache or baseline
-    expect(getModelPricing('non-existent')).toEqual(MODEL_PRICING['gemini-3.5-flash-lite']);
+    // Fails safe to max-tier model pricing (never cheapest tier) when model is not found
+    expect(getModelPricing('non-existent')).toEqual(MODEL_PRICING['gemini-4-carbon']);
   });
 
   it('correctly resolves rates for Gemini 4, transcribe, and composite model pipelines', async () => {

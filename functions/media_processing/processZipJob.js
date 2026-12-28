@@ -24,6 +24,22 @@ function toDateSafe(ts) {
   return new Date(ts);
 }
 
+const SAFE_ID_REGEX = /^[A-Za-z0-9_-]{1,128}$/;
+
+function escapeHtml(str = '') {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function sanitizeCsvCell(val) {
+  const s = String(val ?? '');
+  return /^[\s]*[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+}
+
 export const processZipJob = onDocumentCreated({
   document: 'zipJobs/{jobId}',
   region: FUNCTION_REGION,
@@ -37,7 +53,9 @@ export const processZipJob = onDocumentCreated({
     return;
   }
   const jobData = snap.data() || {};
-  const { jobId = event.params?.jobId, videos, requester, classId } = jobData;
+  // Always use authoritative Firestore doc ID (never client-controlled jobData.jobId)
+  const jobId = event.params?.jobId;
+  const { videos, requester, classId } = jobData;
   const jobRef = snap.ref;
 
   if (jobData.status && jobData.status !== 'pending') {
@@ -51,6 +69,39 @@ export const processZipJob = onDocumentCreated({
   let outputZipPath = null;
 
   try {
+    if (!jobId || !SAFE_ID_REGEX.test(jobId) || !classId || !SAFE_ID_REGEX.test(String(classId)) || !requester) {
+      throw new Error('Invalid zip job parameters: valid jobId, classId, and requester are required.');
+    }
+
+    // Re-verify requester is an active, verified teacher assigned to classId (or admin)
+    const [classDoc, requesterUser] = await Promise.all([
+      db.collection('classes').doc(classId).get(),
+      adminAuth.getUser(requester),
+    ]);
+    if (!classDoc.exists) {
+      throw new Error(`Class ${classId} not found.`);
+    }
+    if (requesterUser.disabled) {
+      throw new Error(`Requester ${requester} account is disabled.`);
+    }
+    const classInfo = classDoc.data() || {};
+    const isAdmin = requesterUser.customClaims?.role === 'admin';
+    const reqEmailNorm = String(requesterUser.email || '').trim().toLowerCase();
+    const isClassTeacher =
+      requesterUser.emailVerified === true &&
+      requesterUser.customClaims?.role === 'teacher' &&
+      Boolean(
+        classInfo.ownerUid === requester ||
+        classInfo.teacherUid === requester ||
+        classInfo.createdBy === requester ||
+        (classInfo.teachers && typeof classInfo.teachers === 'object' && Boolean(classInfo.teachers[requester])) ||
+        (reqEmailNorm && classInfo.teacherEmail && String(classInfo.teacherEmail).trim().toLowerCase() === reqEmailNorm) ||
+        (reqEmailNorm && Array.isArray(classInfo.teacherEmails) && classInfo.teacherEmails.some((e) => typeof e === 'string' && e.trim().toLowerCase() === reqEmailNorm))
+      );
+    if (!isAdmin && !isClassTeacher) {
+      throw new Error(`Unauthorized: requester ${requester} is not an active verified teacher for class ${classId}.`);
+    }
+
     if (!Array.isArray(videos) || videos.length === 0) {
       await jobRef.update({ status: 'failed', finishedAt: new Date(), error: 'No videos supplied for archive.' });
       return;
@@ -58,7 +109,11 @@ export const processZipJob = onDocumentCreated({
 
     await jobRef.update({ status: 'processing', startedAt: new Date() });
 
-    tempDir = path.join(os.tmpdir(), jobId);
+    const tmpRoot = path.resolve(os.tmpdir());
+    tempDir = path.resolve(tmpRoot, `zjob_${jobId}`);
+    if (!tempDir.startsWith(tmpRoot + path.sep)) {
+      throw new Error('Unsafe tempDir resolved.');
+    }
     fs.mkdirSync(tempDir, { recursive: true });
 
     console.log(`Downloading ${videos.length} videos to ${tempDir}`);
@@ -110,9 +165,9 @@ export const processZipJob = onDocumentCreated({
     const csvData = videos.map((video, idx) => {
       const parsedDate = toDateSafe(video.startTime);
       return {
-        student_email: video.studentEmail || '',
+        student_email: sanitizeCsvCell(video.studentEmail || ''),
         video_start_time: !isNaN(parsedDate.getTime()) ? parsedDate.toISOString() : '',
-        filename_in_zip: buildVideoFilename(video, idx)
+        filename_in_zip: sanitizeCsvCell(buildVideoFilename(video, idx))
       };
     });
 
@@ -122,7 +177,10 @@ export const processZipJob = onDocumentCreated({
     console.log('CSV summary generated. Starting zip process.');
 
     const outputZipName = `${jobId}.zip`;
-    outputZipPath = path.join(os.tmpdir(), outputZipName);
+    outputZipPath = path.resolve(tmpRoot, outputZipName);
+    if (!outputZipPath.startsWith(tmpRoot + path.sep)) {
+      throw new Error('Unsafe outputZipPath resolved.');
+    }
     const output = fs.createWriteStream(outputZipPath);
     const archive = archiver('zip', {
       zlib: { level: ZIP_COMPRESSION_LEVEL } // Sets the compression level.
@@ -152,7 +210,6 @@ export const processZipJob = onDocumentCreated({
 
     console.log(`Zip file uploaded to ${destinationPath}. Getting signed URL.`);
 
-    const requesterUser = await adminAuth.getUser(requester);
     const requesterEmail = requesterUser.email;
 
     if (!requesterEmail) {
@@ -169,7 +226,7 @@ export const processZipJob = onDocumentCreated({
         read: false,
         message: {
           subject: 'Your video archive is ready for download',
-          html: `Hello,<br><br>Your requested video archive for class '${classId}' is ready.`
+          html: `Hello,<br><br>Your requested video archive for class '${escapeHtml(classId)}' is ready.`
         },
         attachments: [
           { name: jobId + '.zip', key: destinationPath }

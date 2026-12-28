@@ -2,10 +2,20 @@ import { initializeApp } from 'firebase-admin/app';
 import { getFirestore, FieldValue } from 'firebase-admin/firestore';
 import { getStorage } from 'firebase-admin/storage';
 import crypto from 'crypto';
+import { resolveExplicitProjectId } from './_projectGuard.mjs';
 
-const projectId = process.argv[2] || 'it114115-2627';
-const classId = process.argv[3] || 'itp4124-l';
-const sessionId = process.argv[4] || 'rec_1790924043417_ausm5my';
+const projectId = resolveExplicitProjectId({
+  allowProduction: true,
+  prodConfirmFlag: '--confirm-production',
+  usage: 'node admin/scripts/calibrate_lecture_subtitles.mjs <projectId> <classId> <sessionId> [--confirm-production]',
+});
+const positional = process.argv.slice(2).filter((a) => !a.startsWith('-'));
+const classId = positional[1];
+const sessionId = positional[2];
+if (!classId || !sessionId) {
+  console.error('❌ ERROR: classId and sessionId must be explicitly provided.');
+  process.exit(1);
+}
 const bucketName = `${projectId}.firebasestorage.app`;
 
 console.log(`[CalibrateSubtitles] Project: ${projectId}, Class: ${classId}, Session: ${sessionId}`);

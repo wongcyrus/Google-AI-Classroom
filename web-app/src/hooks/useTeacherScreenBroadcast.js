@@ -21,7 +21,7 @@ function createRandomSlideToken() {
       return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
     }
   }
-  return `${Math.random().toString(36).slice(2, 10)}${Math.random().toString(36).slice(2, 10)}`.slice(0, 16);
+  throw new Error('Cryptographically secure random generator is unavailable.');
 }
 
 async function encodeCanvasToJpeg(canvas, quality) {
@@ -188,52 +188,48 @@ export default function useTeacherScreenBroadcast({ classId, teacherUid, teacher
   const uploadedSlidePathsRef = useRef(new Set());
   const lastPreviewBlobUrlRef = useRef(null);
 
-  // Load & sync pre-configured public broadcast state and 4-digit PIN from Firestore DB
-  // so switching computers (e.g. from office laptop to stage podium PC) keeps the exact same PIN.
+  // Load & sync broadcast state from screenBroadcast/session and PIN strictly from teacher-only screenBroadcastSecrets/pin
   useEffect(() => {
     if (!classId) return;
     const sessionDocRef = doc(db, `classes/${classId}/screenBroadcast/session`);
-    const unsub = onSnapshot(
+    const secretDocRef = doc(db, `classes/${classId}/screenBroadcastSecrets/pin`);
+    const unsubSession = onSnapshot(
       sessionDocRef,
       (snap) => {
         if (typeof snap?.exists === 'function' && snap.exists()) {
           const data = snap.data() || {};
-          const dbPin = data.publicPin || data.savedPublicPin || null;
-          const dbIsPublic = Boolean(data.isPublic || data.savedIsPublic || data.savedPublicPin);
           if (!isBroadcastingRef.current && data.isBroadcasting && data.frameStoragePath && !currentSlideStoragePathRef.current) {
             currentSlideStoragePathRef.current = data.frameStoragePath;
             uploadedSlidePathsRef.current.add(data.frameStoragePath);
           }
-          if (!isBroadcastingRef.current) {
-            if (typeof data.isPublic === 'boolean' || typeof data.savedIsPublic === 'boolean' || data.savedPublicPin) {
-              setIsPublicBroadcast(dbIsPublic);
-            }
-            if (dbPin) {
-              setPublicPin(String(dbPin));
-            }
+          if (!isBroadcastingRef.current && typeof data.isPublic === 'boolean') {
+            setIsPublicBroadcast(Boolean(data.isPublic));
           }
-          if (dbPin || typeof data.isPublic === 'boolean' || typeof data.savedIsPublic === 'boolean') {
-            try {
-              localStorage.setItem(
-                `gemini_public_broadcast_${classId}`,
-                JSON.stringify({
-                  isPublic: dbIsPublic,
-                  publicPin: dbPin ? String(dbPin) : null,
-                })
-              );
-            } catch {}
+        }
+      },
+      () => {}
+    );
+    const unsubSecret = onSnapshot(
+      secretDocRef,
+      (snap) => {
+        if (typeof snap?.exists === 'function' && snap.exists()) {
+          const data = snap.data() || {};
+          const dbPin = data.publicPin || null;
+          if (!isBroadcastingRef.current && dbPin) {
+            setPublicPin(String(dbPin));
           }
         }
       },
       () => {}
     );
     return () => {
-      if (typeof unsub === 'function') unsub();
+      if (typeof unsubSession === 'function') unsubSession();
+      if (typeof unsubSecret === 'function') unsubSecret();
     };
   }, [classId]);
 
-  // Pre-configure public presentation mode & 4-digit PIN in Firestore before starting the live stream
-  // so speakers can share the broadcast link / QR code in advance and let attendees wait in the lobby.
+  // Pre-configure public presentation mode & 4-digit PIN in Firestore before starting the live stream.
+  // PIN is written strictly to teacher-only screenBroadcastSecrets/pin (never to readable session doc or localStorage).
   const configurePublicAccess = useCallback(async ({ isPublic, publicPin: nextPin }) => {
     const enabled = Boolean(isPublic);
     const cleanPin = enabled && nextPin ? String(nextPin).trim() : null;
@@ -242,21 +238,21 @@ export default function useTeacherScreenBroadcast({ classId, teacherUid, teacher
 
     if (classId) {
       try {
-        localStorage.setItem(
-          `gemini_public_broadcast_${classId}`,
-          JSON.stringify({ isPublic: enabled, publicPin: cleanPin })
-        );
-      } catch {}
-      try {
         const sessionDocRef = doc(db, `classes/${classId}/screenBroadcast/session`);
-        await setDoc(sessionDocRef, {
-          isPublic: enabled,
-          savedIsPublic: enabled,
-          publicPin: cleanPin,
-          savedPublicPin: cleanPin,
-          teacherUid: teacherUid || null,
-          teacherEmail: teacherEmail || null,
-        }, { merge: true });
+        const secretDocRef = doc(db, `classes/${classId}/screenBroadcastSecrets/pin`);
+        await Promise.all([
+          setDoc(sessionDocRef, {
+            isPublic: enabled,
+            savedIsPublic: false,
+            teacherUid: teacherUid || null,
+            teacherEmail: teacherEmail || null,
+          }, { merge: true }),
+          setDoc(secretDocRef, {
+            publicPin: cleanPin,
+            updatedAt: serverTimestamp(),
+            updatedBy: teacherUid || null,
+          }, { merge: true }),
+        ]);
       } catch (err) {
         console.warn('[Teacher Screen Broadcast] Error pre-configuring public access:', err);
       }
@@ -391,7 +387,7 @@ export default function useTeacherScreenBroadcast({ classId, teacherUid, teacher
           setDoc(sessionDocRef, {
             isBroadcasting: false,
             isPublic: false,
-            publicPin: null,
+            savedIsPublic: false,
             frameUrl: null,
             frameStoragePath: null,
             frameUpdatedAt: null,
@@ -399,6 +395,14 @@ export default function useTeacherScreenBroadcast({ classId, teacherUid, teacher
             endedAt: serverTimestamp(),
           }, { merge: true })
         );
+
+        const secretDocRef = doc(db, `classes/${classId}/screenBroadcastSecrets/pin`);
+        const secretPromise = Promise.resolve(
+          setDoc(secretDocRef, {
+            publicPin: null,
+            endedAt: serverTimestamp(),
+          }, { merge: true })
+        ).catch(() => {});
 
         const liveFrameDocRef = doc(db, `classes/${classId}/screenBroadcast/liveFrame`);
         const liveFramePromise = Promise.resolve(
@@ -426,7 +430,7 @@ export default function useTeacherScreenBroadcast({ classId, teacherUid, teacher
               )
             : Promise.resolve();
 
-        await Promise.all([sessionPromise, liveFramePromise, classPromise, deleteSlidePromise]);
+        await Promise.all([sessionPromise, secretPromise, liveFramePromise, classPromise, deleteSlidePromise]);
       } catch (err) {
         console.warn('[Teacher Screen Broadcast] Error updating session/storage on stop:', err);
       }
@@ -550,21 +554,29 @@ export default function useTeacherScreenBroadcast({ classId, teacherUid, teacher
       frameStatsRef.current = { emittedFrames: 0, lastEmittedTime: 0, lastFrameSize: 0 };
 
       // Initialize broadcast session in Firestore (Option B: static Cloud Storage slide URL + timestamp)
+      // Store publicPin strictly in teacher-only screenBroadcastSecrets/pin (never inside readable session doc)
       const sessionDocRef = doc(db, `classes/${classId}/screenBroadcast/session`);
-      await setDoc(sessionDocRef, {
-        isBroadcasting: true,
-        broadcastMode: BROADCAST_MODES.STATIC_URL,
-        resolution: activeRes,
-        intervalMs: activeInterval,
-        isPublic,
-        publicPin: isPublic ? publicPin : null,
-        ...(isPublic && publicPin ? { savedIsPublic: true, savedPublicPin: publicPin } : {}),
-        teacherUid: teacherUid || null,
-        teacherEmail: teacherEmail || null,
-        startedAt: serverTimestamp(),
-        lastActiveAt: serverTimestamp(),
-        endedAt: null,
-      }, { merge: true });
+      const secretDocRef = doc(db, `classes/${classId}/screenBroadcastSecrets/pin`);
+      await Promise.all([
+        setDoc(sessionDocRef, {
+          isBroadcasting: true,
+          broadcastMode: BROADCAST_MODES.STATIC_URL,
+          resolution: activeRes,
+          intervalMs: activeInterval,
+          isPublic,
+          savedIsPublic: false,
+          teacherUid: teacherUid || null,
+          teacherEmail: teacherEmail || null,
+          startedAt: serverTimestamp(),
+          lastActiveAt: serverTimestamp(),
+          endedAt: null,
+        }, { merge: true }),
+        setDoc(secretDocRef, {
+          publicPin: isPublic ? publicPin : null,
+          updatedAt: serverTimestamp(),
+          updatedBy: teacherUid || null,
+        }, { merge: true }),
+      ]);
 
       // Mirror live broadcast status and 2-hour overtime protection window onto parent class document
       // so student schedule hooks, class ranking, and scheduled tasks never prematurely cut off an over-running event

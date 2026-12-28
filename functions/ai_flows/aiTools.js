@@ -19,6 +19,42 @@ function getActiveToolScope() {
   return toolScopeStorage.getStore() || null;
 }
 
+/**
+ * Fail-closed scope resolver for every AI tool.
+ * Requires an active runWithToolScope() context with classId; pins classId and validates/pins studentUid.
+ */
+function requireScopedTarget(input, { requireStudentUid = true } = {}) {
+  const scope = getActiveToolScope();
+  if (!scope || !scope.classId) {
+    throw new Error('Security violation: AI tool invoked outside an authorized runWithToolScope() context.');
+  }
+  const classId = scope.classId;
+  let studentUid = scope.studentUid || null;
+  let studentEmail = scope.studentEmail || input.studentEmail || '';
+
+  if (!studentUid) {
+    if (Array.isArray(scope.allowedStudentUids)) {
+      if (input.studentUid) {
+        if (!scope.allowedStudentUids.includes(input.studentUid)) {
+          throw new Error(`Security violation: studentUid "${input.studentUid}" is outside the authorized analysis scope.`);
+        }
+        studentUid = input.studentUid;
+        if (scope.studentEmailsByUid && scope.studentEmailsByUid[studentUid]) {
+          studentEmail = scope.studentEmailsByUid[studentUid];
+        }
+      }
+    } else if (requireStudentUid) {
+      throw new Error('Security violation: AI tool requires a pinned studentUid in tool scope.');
+    }
+  }
+
+  if (requireStudentUid && !studentUid) {
+    throw new Error('Security violation: missing authorized studentUid for AI tool execution.');
+  }
+
+  return { classId, studentUid, studentEmail, scope };
+}
+
 export const sendMessageToStudent = ai.defineTool(
   {
     name: 'sendMessageToStudent',
@@ -32,9 +68,7 @@ export const sendMessageToStudent = ai.defineTool(
   },
   async (input) => {
     console.log('sendMessageToStudent input:', input);
-    const scope = getActiveToolScope();
-    const studentUid = scope?.studentUid || input.studentUid;
-    const classId = scope?.classId || input.classId;
+    const { classId, studentUid } = requireScopedTarget(input, { requireStudentUid: true });
     const { message } = input;
     try {
       const db = getFirestore();
@@ -70,10 +104,7 @@ export const recordIrregularity = ai.defineTool(
   },
   async (input) => {
     console.log('recordIrregularity input:', input);
-    const scope = getActiveToolScope();
-    const studentUid = scope?.studentUid || input.studentUid;
-    const studentEmail = scope?.studentEmail || input.studentEmail;
-    const classId = scope?.classId || input.classId;
+    const { classId, studentUid, studentEmail } = requireScopedTarget(input, { requireStudentUid: true });
     const { title, message, imageUrl } = input;
     try {
       const db = getFirestore();
@@ -122,7 +153,8 @@ export const recordVideoIrregularity = ai.defineTool(
   },
   async (input) => {
     console.log('recordVideoIrregularity input:', input);
-    const { studentUid, studentEmail, title, message, classId } = input;
+    const { classId, studentUid, studentEmail } = requireScopedTarget(input, { requireStudentUid: true });
+    const { title, message } = input;
     try {
       const db = getFirestore();
       const irregularitiesRef = db.collection('irregularities');
@@ -164,10 +196,7 @@ export const recordAudioIrregularity = ai.defineTool(
   },
   async (input) => {
     console.log('recordAudioIrregularity input:', input);
-    const scope = getActiveToolScope();
-    const studentUid = scope?.studentUid || input.studentUid;
-    const studentEmail = scope?.studentEmail || input.studentEmail || '';
-    const classId = scope?.classId || input.classId || '';
+    const { classId, studentUid, studentEmail } = requireScopedTarget(input, { requireStudentUid: true });
     const {
       title,
       message,
@@ -227,7 +256,8 @@ export const recordStudentProgress = ai.defineTool(
   },
   async (input) => {
     console.log('recordStudentProgress input:', input);
-    const { studentUid, studentEmail, progress, classId } = input;
+    const { classId, studentUid, studentEmail } = requireScopedTarget(input, { requireStudentUid: true });
+    const { progress } = input;
     try {
       const db = getFirestore();
       const progressRef = db.collection('progress');
@@ -261,7 +291,8 @@ export const recordScreenshotAnalysis = ai.defineTool(
   },
   async (input) => {
     console.log('recordScreenshotAnalysis input:', input);
-    const { studentUid, classId, screenshotUrl, currentTask } = input;
+    const { classId, studentUid } = requireScopedTarget(input, { requireStudentUid: true });
+    const { screenshotUrl, currentTask } = input;
     try {
       const db = getFirestore();
       await db.collection('screenshotAnalyses').add({
@@ -292,9 +323,7 @@ export const sendMessageToTeacher = ai.defineTool(
   },
   async (input) => {
     console.log('sendMessageToTeacher input:', input);
-    const scope = getActiveToolScope();
-    const classId = scope?.classId || input.classId;
-    const studentUid = scope?.studentUid || input.studentUid;
+    const { classId, studentUid } = requireScopedTarget(input, { requireStudentUid: false });
     const { message } = input;
     try {
       const db = getFirestore();
@@ -358,7 +387,8 @@ export const recordActualWorkingTime = ai.defineTool(
   },
   async (input) => {
     console.log('recordActualWorkingTime input:', input);
-    const { studentUid, classId, startTime, endTime, workingMinutes } = input;
+    const { classId, studentUid } = requireScopedTarget(input, { requireStudentUid: true });
+    const { startTime, endTime, workingMinutes } = input;
     try {
       const startDate = new Date(startTime);
       const endDate = new Date(endTime);
@@ -466,7 +496,8 @@ export const recordTaskDuration = ai.defineTool(
   },
   async (input) => {
     console.log('recordTaskDuration input:', input);
-    const { studentUid, classId, taskName, durationMinutes, startTime, endTime } = input;
+    const { classId, studentUid } = requireScopedTarget(input, { requireStudentUid: true });
+    const { taskName, durationMinutes, startTime, endTime } = input;
     try {
       const db = getFirestore();
       const normalizedMinutes = Math.max(0, Math.round(durationMinutes));
@@ -519,7 +550,8 @@ export const recordLessonFeedback = ai.defineTool(
     outputSchema: z.string(),
   },
   async (input) => {
-    const { classId, startTime, endTime, feedback, studentUid } = input;
+    const { classId, studentUid } = requireScopedTarget(input, { requireStudentUid: false });
+    const { startTime, endTime, feedback } = input;
     try {
       const startDate = new Date(startTime);
       const endDate = new Date(endTime);
@@ -576,7 +608,8 @@ export const recordLessonSummary = ai.defineTool(
     outputSchema: z.string(),
   },
   async (input) => {
-    const { classId, startTime, endTime, feedback, studentUid } = input;
+    const { classId, studentUid } = requireScopedTarget(input, { requireStudentUid: false });
+    const { startTime, endTime, feedback } = input;
     try {
       const startDate = new Date(startTime);
       const endDate = new Date(endTime);
@@ -637,10 +670,10 @@ export const recordAudioAudit = ai.defineTool(
   },
   async (input) => {
     console.log('recordAudioAudit input:', input);
-    const scope = getActiveToolScope();
-    const classId = scope?.classId || input.classId;
-    const studentUid = scope?.studentUid || input.studentUid;
-    const studentEmail = scope?.studentEmail || input.studentEmail;
+    const { classId, studentUid, studentEmail, scope } = requireScopedTarget(input, { requireStudentUid: true });
+    if (scope.allowAudioAuditWrite === false) {
+      return 'Skipped saving teacher audio audit from student self-check context.';
+    }
     const { verdict, speakerCount, summary, transcript, audioUrl } = input;
     try {
       const db = getFirestore();

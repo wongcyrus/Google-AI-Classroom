@@ -441,9 +441,9 @@ CRITICAL RULES:
      * Connect to the Gemini Live WebSocket via Firebase AI Logic.
      */
     async connect() {
-      // Defensive guardrail: Ensure that only authorized instructors can initiate a Gemini Live session
+      // Fail-closed guardrail: Require an authenticated verified instructor (never fail open when currentUser is null)
       const currentUser = options.currentUser || auth?.currentUser;
-      if (currentUser && currentUser.email && !isTeacherEmail(currentUser.email)) {
+      if (!currentUser || !currentUser.email || !isTeacherEmail(currentUser.email)) {
         throw new Error('Unauthorized: Gemini Live subtitle broadcast can only be initiated by verified instructors.');
       }
 

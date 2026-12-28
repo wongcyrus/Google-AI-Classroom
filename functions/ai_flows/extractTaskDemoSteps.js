@@ -5,7 +5,7 @@ import { assertScopedStoragePath } from './storagePathUtils.js';
 import { CORS_ORIGINS, FUNCTION_REGION } from './config.js';
 import { generateWithResilience } from './analysisFlows.js';
 import { logJob } from './jobLogger.js';
-import { calculateCost, estimateCost, extractUsageTokens } from './cost.js';
+import { calculateCost, estimateCost, extractUsageTokens, assertAllowedAiModel } from './cost.js';
 import { checkQuota } from './quotaManagement.js';
 import { assertTeacherInClass } from './authHelpers.js';
 
@@ -18,8 +18,8 @@ export const handleExtractTaskDemoSteps = async ({
   model,
   auth,
 }) => {
-  if (!classId) {
-    throw new HttpsError('invalid-argument', 'The function must be called with a "classId".');
+  if (!classId || typeof classId !== 'string' || classId.trim() === '' || classId === 'unknown_class') {
+    throw new HttpsError('invalid-argument', 'The function must be called with a valid "classId".');
   }
 
   if (!demoVideoPath && !promptGuidelines && !promptText) {
@@ -37,9 +37,7 @@ export const handleExtractTaskDemoSteps = async ({
     : false;
   let resolvedVideoUri = null;
   if (demoVideoPath) {
-    const allowedDemoPrefixes = classId
-      ? [`classes/${classId}/tasks/`, `recordings/${classId}/`, `videos/${classId}/`]
-      : ['classes/', 'recordings/', 'videos/'];
+    const allowedDemoPrefixes = [`classes/${classId}/tasks/`, `recordings/${classId}/`, `videos/${classId}/`];
     const scoped = assertScopedStoragePath(demoVideoPath, allowedDemoPrefixes, {
       bucketName,
       allowYoutube: true,
@@ -81,32 +79,30 @@ You MUST respond strictly with valid JSON conforming to this schema:
 
 Return ONLY the raw JSON object. Do not wrap in markdown code blocks (\`\`\`json).`;
 
-  const preferredModel = model || 'gemini-3.8-flash';
+  const preferredModel = assertAllowedAiModel(model, 'gemini-3.8-flash');
   const promptParts = [{ text: metaPrompt }];
   if (resolvedVideoUri) {
     promptParts.push({ media: { url: resolvedVideoUri, contentType: 'video/mp4' } });
   }
 
-  if (classId && classId !== 'unknown_class') {
-    const estCost = estimateCost(
-      metaPrompt,
-      resolvedVideoUri ? [{ media: { url: resolvedVideoUri, contentType: 'video/mp4' } }] : [],
-      preferredModel
-    );
-    const hasQuota = await checkQuota(classId, estCost);
-    if (!hasQuota) {
-      await logJob({
-        classId,
-        jobType: 'extractTaskDemoSteps',
-        status: 'blocked-by-quota',
-        promptText: metaPrompt,
-        mediaPaths: demoVideoPath ? [demoVideoPath] : [],
-        cost: 0,
-        modelUsed: preferredModel,
-        errorDetails: 'Class AI quota exceeded.',
-      }).catch(() => {});
-      throw new HttpsError('resource-exhausted', 'Class AI quota exceeded for task demo rubric extraction.');
-    }
+  const estCost = estimateCost(
+    metaPrompt,
+    resolvedVideoUri ? [{ media: { url: resolvedVideoUri, contentType: 'video/mp4' } }] : [],
+    preferredModel
+  );
+  const hasQuota = await checkQuota(classId, estCost);
+  if (!hasQuota) {
+    await logJob({
+      classId,
+      jobType: 'extractTaskDemoSteps',
+      status: 'blocked-by-quota',
+      promptText: metaPrompt,
+      mediaPaths: demoVideoPath ? [demoVideoPath] : [],
+      cost: 0,
+      modelUsed: preferredModel,
+      errorDetails: 'Class AI quota exceeded.',
+    }).catch(() => {});
+    throw new HttpsError('resource-exhausted', 'Class AI quota exceeded for task demo rubric extraction.');
   }
 
   const generateConfig = {
@@ -178,22 +174,20 @@ Return ONLY the raw JSON object. Do not wrap in markdown code blocks (\`\`\`json
   const usage = extractUsageTokens(response);
   const cost = calculateCost(usage, modelUsed || preferredModel);
 
-  if (classId && classId !== 'unknown_class') {
-    try {
-      await logJob({
-        classId,
-        jobType: 'extractTaskDemoSteps',
-        status: 'completed',
-        promptText: metaPrompt,
-        mediaPaths: demoVideoPath ? [demoVideoPath] : [],
-        usage,
-        cost,
-        modelUsed: modelUsed || preferredModel,
-        result: JSON.stringify(parsed).substring(0, 300),
-      });
-    } catch (logErr) {
-      console.warn('[extractTaskDemoSteps] Failed to log AI job:', logErr);
-    }
+  try {
+    await logJob({
+      classId,
+      jobType: 'extractTaskDemoSteps',
+      status: 'completed',
+      promptText: metaPrompt,
+      mediaPaths: demoVideoPath ? [demoVideoPath] : [],
+      usage,
+      cost,
+      modelUsed: modelUsed || preferredModel,
+      result: JSON.stringify(parsed).substring(0, 300),
+    });
+  } catch (logErr) {
+    console.warn('[extractTaskDemoSteps] Failed to log AI job:', logErr);
   }
 
   return {
@@ -207,6 +201,7 @@ export const extractTaskDemoSteps = onCall(
   {
     region: FUNCTION_REGION,
     cors: CORS_ORIGINS,
+    enforceAppCheck: true,
     timeoutSeconds: 300,
     memory: '1GiB',
   },

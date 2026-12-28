@@ -1,7 +1,12 @@
 import { initializeApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
+import { resolveExplicitProjectId } from './_projectGuard.mjs';
 
-const targetProject = process.argv[2] || 'it114115-2627';
+const targetProject = resolveExplicitProjectId({
+  allowProduction: true,
+  prodConfirmFlag: '--confirm-production',
+  usage: 'node admin/scripts/reconcile_attendance_records.mjs <projectId> [--confirm-production]',
+});
 console.log(`=== Reconciling Attendance Records for Project: ${targetProject} ===`);
 
 initializeApp({ projectId: targetProject });

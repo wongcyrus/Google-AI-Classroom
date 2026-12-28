@@ -26,17 +26,18 @@ describe('domainConfig Utility', () => {
     expect(getEmailUsername('invalid')).toBe('');
   });
 
-  it('correctly identifies student emails and student subdomains', () => {
+  it('strictly matches configured student domains and rejects unlisted subdomains', () => {
     expect(isStudentEmail('student@stu.vtc.edu.hk')).toBe(true);
-    expect(isStudentEmail('student@cs.stu.vtc.edu.hk')).toBe(true);
+    expect(isStudentEmail('student@cs.stu.vtc.edu.hk')).toBe(false);
     expect(isStudentEmail('teacher@vtc.edu.hk')).toBe(false);
     expect(isStudentEmail('outsider@gmail.com')).toBe(false);
     expect(isStudentEmail('')).toBe(false);
   });
 
-  it('correctly identifies teacher emails and prevents student subdomains from matching teacher', () => {
+  it('strictly matches configured teacher domains and prevents subdomain escalation', () => {
     expect(isTeacherEmail('teacher@vtc.edu.hk')).toBe(true);
-    expect(isTeacherEmail('teacher@staff.vtc.edu.hk')).toBe(true);
+    expect(isTeacherEmail('teacher@staff.vtc.edu.hk')).toBe(false);
+    expect(isTeacherEmail('alumni@alumni.vtc.edu.hk')).toBe(false);
     expect(isTeacherEmail('student@stu.vtc.edu.hk')).toBe(false);
     expect(isTeacherEmail('outsider@gmail.com')).toBe(false);
     expect(isTeacherEmail('')).toBe(false);
@@ -86,7 +87,7 @@ describe('domainConfig Utility', () => {
     vi.unstubAllEnvs();
   });
 
-  it('supports open wildcard domains with regex disambiguation and fallback', async () => {
+  it('rejects insecure wildcard "*" domains (fail closed)', async () => {
     vi.resetModules();
     vi.stubEnv('VITE_TEACHER_DOMAINS', '*');
     vi.stubEnv('VITE_STUDENT_DOMAINS', '*');
@@ -96,15 +97,11 @@ describe('domainConfig Utility', () => {
 
     const dynamicModule = await import('./domainConfig');
 
-    expect(dynamicModule.getAllowedDomainsDescription()).toBe('* (any domain)');
-    expect(dynamicModule.isValidInstitutionalEmail('anybody@anywhere.org')).toBe(true);
-
-    // Regex matching on wildcard
-    expect(dynamicModule.deriveRoleFromEmail('stu_alex@anywhere.org')).toBe('student');
-    expect(dynamicModule.deriveRoleFromEmail('prof_oak@anywhere.org')).toBe('teacher');
-
-    // Ambiguous on wildcard defaults to student
-    expect(dynamicModule.deriveRoleFromEmail('random_user@anywhere.org')).toBe('student');
+    expect(dynamicModule.getAllowedDomainsDescription()).toBe('');
+    expect(dynamicModule.isValidInstitutionalEmail('anybody@anywhere.org')).toBe(false);
+    expect(dynamicModule.deriveRoleFromEmail('stu_alex@anywhere.org')).toBeNull();
+    expect(dynamicModule.deriveRoleFromEmail('prof_oak@anywhere.org')).toBeNull();
+    expect(dynamicModule.deriveRoleFromEmail('random_user@anywhere.org')).toBeNull();
 
     vi.unstubAllEnvs();
   });

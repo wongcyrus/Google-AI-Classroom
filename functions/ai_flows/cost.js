@@ -14,6 +14,33 @@ export const MODEL_PRICING = {
 };
 
 export const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
+export const MAX_TIER_FALLBACK_MODEL = 'gemini-4-carbon';
+
+export const ALLOWED_AI_MODELS = new Set([
+  'gemini-4-carbon',
+  'gemini-4-neon',
+  'gemini-4-hydrogen',
+  'gemini-4-argon', // normalized to gemini-4-hydrogen at invocation time
+  'gemini-3.8-flash',
+  'gemini-3.5-flash-lite',
+  'gemini-3.5-transcribe',
+  'gemini-3.5-transcribe-preview',
+  'gemini-3.5-transcribe-live',
+  'gemini-3.5-transcribe-live-preview',
+]);
+
+/**
+ * Validates a model identifier against the strict server-side allowlist.
+ * Returns normalized model name or throws on unrecognized models.
+ */
+export function assertAllowedAiModel(model, fallback = DEFAULT_MODEL) {
+  const candidate = (model == null || model === '') ? fallback : String(model).trim();
+  const normalized = candidate === 'gemini-4-argon' ? 'gemini-4-hydrogen' : candidate;
+  if (!ALLOWED_AI_MODELS.has(normalized)) {
+    throw new Error(`Unsupported or unauthorized AI model: "${candidate}".`);
+  }
+  return normalized;
+}
 
 // In-memory warm cache to avoid network round-trips on hot invocations
 let dynamicPricingCache = null;
@@ -83,7 +110,9 @@ export function getModelPricing(model = DEFAULT_MODEL) {
     if (MODEL_PRICING[withPreview]) return MODEL_PRICING[withPreview];
   }
 
-  return MODEL_PRICING[DEFAULT_MODEL];
+  // Fail-safe billing: never underbill an unrecognized model at the cheapest tier;
+  // bill at the highest-tier rate so quota cannot be bypassed via unknown model aliases.
+  return MODEL_PRICING[MAX_TIER_FALLBACK_MODEL];
 }
 
 // A rough estimate of characters per token.

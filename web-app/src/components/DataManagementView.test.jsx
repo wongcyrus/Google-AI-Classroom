@@ -17,7 +17,7 @@ const {
     data: () => ({ zipPath: 'zips/archive1.zip' }),
   });
   const mockDeleteObject = vi.fn().mockResolvedValue();
-  const mockGetDownloadURL = vi.fn().mockResolvedValue('https://storage.mock/archive1.zip');
+  const mockGetDownloadURL = vi.fn().mockResolvedValue('https://firebasestorage.googleapis.com/v0/b/mock/o/archive1.zip');
   const mockDeleteScreenshotsByDateRange = vi.fn().mockResolvedValue({
     data: { message: 'Deletion completed successfully' },
   });
@@ -141,7 +141,7 @@ describe('DataManagementView Component', () => {
 
     await waitFor(() => {
       expect(mockGetDownloadURL).toHaveBeenCalled();
-      expect(window.open).toHaveBeenCalledWith('https://storage.mock/archive1.zip', '_blank');
+      expect(window.open).toHaveBeenCalledWith('https://firebasestorage.googleapis.com/v0/b/mock/o/archive1.zip', '_blank', 'noopener,noreferrer');
     });
   });
 

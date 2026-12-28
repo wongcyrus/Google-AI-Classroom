@@ -17,7 +17,20 @@ vi.mock('firebase-functions/v2/firestore', () => ({
 }));
 vi.mock('firebase-admin/firestore', () => ({
   getFirestore: vi.fn(() => ({
-    collection: vi.fn((name) => (name === 'mails' ? { add: mockMailsAdd } : {})),
+    collection: vi.fn((name) => {
+      if (name === 'mails') return { add: mockMailsAdd };
+      if (name === 'classes') {
+        return {
+          doc: vi.fn(() => ({
+            get: vi.fn().mockResolvedValue({
+              exists: true,
+              data: () => ({ teachers: { t1: true }, teacherEmails: ['teacher@vtc.edu.hk'] }),
+            }),
+          })),
+        };
+      }
+      return {};
+    }),
   })),
 }));
 vi.mock('firebase-admin/storage', () => ({
@@ -73,7 +86,13 @@ describe('processZipJob Cloud Function', () => {
     mockDownload.mockResolvedValue();
     mockBucketUpload.mockResolvedValue();
     mockMailsAdd.mockResolvedValue({ id: 'mail_1' });
-    mockGetUser.mockResolvedValue({ email: 'teacher@vtc.edu.hk' });
+    mockGetUser.mockResolvedValue({
+      uid: 't1',
+      email: 'teacher@vtc.edu.hk',
+      emailVerified: true,
+      disabled: false,
+      customClaims: { role: 'teacher' },
+    });
   });
 
   it('aborts idempotently when status is already processing or completed', async () => {

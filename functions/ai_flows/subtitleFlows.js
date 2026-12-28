@@ -5,7 +5,8 @@ import { z } from 'genkit';
 import { AI_MODEL } from './config.js';
 import { generateWithResilience } from './analysisFlows.js';
 import { checkQuota } from './quotaManagement.js';
-import { estimateCost, calculateCost, extractUsageTokens } from './cost.js';
+import { estimateCost, calculateCost, extractUsageTokens, assertAllowedAiModel } from './cost.js';
+import { HttpsError } from 'firebase-functions/v2/https';
 import { logJob } from './jobLogger.js';
 
 const db = getFirestore();
@@ -61,7 +62,10 @@ export async function translateTeacherSpeech({
   historyText = null,
   model = null,
 }) {
-  const targetModel = model || AI_MODEL;
+  if (!classId || typeof classId !== 'string' || !classId.trim() || classId === 'unknown_class') {
+    throw new HttpsError('invalid-argument', 'classId is required for subtitle translation.');
+  }
+  const targetModel = assertAllowedAiModel(model, AI_MODEL);
   const trimmedText = (text || '').trim();
   if (!trimmedText || isSubtitleNoiseOrRefusal(trimmedText)) {
     return {
@@ -116,24 +120,22 @@ Guidelines:
 6. Translate ONLY the "Current Speech to Translate", using the Preceding Speech History solely to infer context, resolve pronouns (e.g. "it", "they", "this"), and maintain terminology continuity.
 7. Return a JSON mapping with the exact target language codes as keys (e.g. {"en":"...","zh-Hans":"..."}).${customInstructions}`;
 
-  // Estimate cost & check quota
+  // Estimate cost & check quota unconditionally
   const estimatedCost = estimateCost(prompt, [], targetModel) + 0.00005;
-  if (classId) {
-    const hasQuota = await checkQuota(classId, estimatedCost);
-    if (!hasQuota) {
-      await logJob({
-        classId,
-        studentUid: teacherUid || 'teacher',
-        studentEmail: teacherEmail,
-        jobType: 'translateTeacherSpeech',
-        status: 'blocked-by-quota',
-        promptText: trimmedText,
-        mediaPaths: [],
-        cost: 0,
-        modelUsed: targetModel,
-      });
-      throw new Error('Classroom AI quota exceeded. Cannot translate subtitles.');
-    }
+  const hasQuota = await checkQuota(classId, estimatedCost);
+  if (!hasQuota) {
+    await logJob({
+      classId,
+      studentUid: teacherUid || 'unknown',
+      studentEmail: teacherEmail || '',
+      jobType: 'translateTeacherSpeech',
+      status: 'blocked-by-quota',
+      promptText: trimmedText,
+      mediaPaths: [],
+      cost: 0,
+      modelUsed: targetModel,
+    });
+    throw new Error('Classroom AI quota exceeded. Cannot translate subtitles.');
   }
 
   // Define schema for dynamic target languages
@@ -182,20 +184,18 @@ Guidelines:
     ? calculateCost(usage, modelUsed)
     : estimatedCost;
 
-  if (classId) {
-    await logJob({
-      classId,
-      studentUid: teacherUid || 'teacher',
-      studentEmail: teacherEmail || 'teacher',
-      jobType: 'translateTeacherSpeech',
-      status: 'completed',
-      promptText: trimmedText,
-      mediaPaths: [],
-      usage,
-      cost: actualCost,
-      modelUsed,
-    });
-  }
+  await logJob({
+    classId,
+    studentUid: teacherUid || 'unknown',
+    studentEmail: teacherEmail || '',
+    jobType: 'translateTeacherSpeech',
+    status: 'completed',
+    promptText: trimmedText,
+    mediaPaths: [],
+    usage,
+    cost: actualCost,
+    modelUsed,
+  });
 
   return {
     originalText: trimmedText,

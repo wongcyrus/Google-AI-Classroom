@@ -242,13 +242,16 @@ describe('Storage Quota Calculations (functions/storage_triggers/storageQuota.js
       expect(mockFile.delete).toHaveBeenCalled();
     });
 
-    it('logs error when update fails with non-code-5 error', async () => {
+    it('logs and rethrows error when update fails with non-code-5 error (fail closed for retry)', async () => {
       const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
       mockDoc.update.mockRejectedValueOnce(new Error('Firestore connection timeout'));
 
-      await updateStorageUsageOnUpload({
-        data: { name: 'videos/CLASS_ERR/rec.mp4', size: '204800' },
-      });
+      await expect(
+        updateStorageUsageOnUpload({
+          bucket: 'test-bucket',
+          data: { name: 'videos/CLASS_ERR/rec.mp4', size: '204800' },
+        })
+      ).rejects.toThrow('Firestore connection timeout');
 
       expect(consoleErrorSpy).toHaveBeenCalledWith(
         expect.stringContaining('Failed to update storage usage'),
@@ -455,10 +458,8 @@ describe('Storage Quota Calculations (functions/storage_triggers/storageQuota.js
       expect(result.status).toBe('success');
     });
 
-    it('recalculateStorageUsageInternal sums up files and handles scan errors gracefully', async () => {
-      let callCount = 0;
+    it('recalculateStorageUsageInternal fails closed on GCS scan errors without zeroing persisted usage', async () => {
       mockBucket.getFiles.mockImplementation(({ prefix }) => {
-        callCount++;
         if (prefix.includes('recordings')) {
           throw new Error('Simulated GCS transient error');
         }
@@ -474,16 +475,8 @@ describe('Storage Quota Calculations (functions/storage_triggers/storageQuota.js
         return [[]];
       });
 
-      const result = await recalculateStorageUsageInternal('CLASS_1');
-
-      expect(result.storageUsageScreenShots).toBe(2048);
-      expect(result.storageUsage).toBe(2048);
-      expect(mockDoc.set).toHaveBeenCalledWith(
-        expect.objectContaining({
-          storageUsageScreenShots: 2048,
-        }),
-        { merge: true }
-      );
+      await expect(recalculateStorageUsageInternal('CLASS_1')).rejects.toThrow('Simulated GCS transient error');
+      expect(mockDoc.set).not.toHaveBeenCalled();
     });
 
     it('recalculateStorageUsageInternal handles classRef sync failure gracefully', async () => {

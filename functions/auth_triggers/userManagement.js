@@ -103,7 +103,10 @@ export const arePublicStudentConfigsEqual = (beforeData = {}, afterData = {}) =>
 
 // Helper function to get or create multiple users in bulk, ensuring one UID per email.
 const getOrCreateUsers = async (emails, userType) => {
-    const expectedRole = userType === 'student' ? 'student' : 'teacher';
+    if (userType !== 'student' && userType !== 'teacher') {
+        throw new Error(`Invalid userType "${userType}" passed to getOrCreateUsers (expected 'student' or 'teacher').`);
+    }
+    const expectedRole = userType;
     const tasks = [];
 
     for (const email of emails) {
@@ -126,9 +129,16 @@ const getOrCreateUsers = async (emails, userType) => {
                 const userRecord = await adminAuth.getUserByEmail(email);
                 logger.info(`Found existing user for ${email} with UID ${userRecord.uid}.`);
 
-                // 2. Check if the role needs updating (never downgrade an existing admin, and preserve other claims).
+                // 2. Preserve admin role. Never let client class edits elevate an existing non-teacher to 'teacher'!
                 if (userRecord.customClaims?.role === 'admin') {
                     logger.info(`Preserving existing 'admin' role for ${email} (${userRecord.uid}).`);
+                    return userRecord;
+                }
+                if (expectedRole === 'teacher') {
+                    if (userRecord.customClaims?.role !== 'teacher') {
+                        logger.warn(`[Security] Refusing to auto-elevate existing user '${email}' (${userRecord.uid}) to 'teacher' via onClassUpdate; provision via admin script first.`);
+                        return null;
+                    }
                     return userRecord;
                 }
                 if (userRecord.customClaims?.role !== derivedRole) {
@@ -140,10 +150,14 @@ const getOrCreateUsers = async (emails, userType) => {
                 }
                 return userRecord;
             } catch (error) {
-                // 3. If user does not exist, create them.
+                // 3. If user does not exist: students may be pre-provisioned, but NEVER auto-mint global teacher accounts via client class edits!
                 if (error.code === 'auth/user-not-found') {
+                    if (expectedRole === 'teacher') {
+                        logger.warn(`[Security] Refusing to auto-create teacher Auth account '${email}' via onClassUpdate; teacher accounts must be provisioned by an administrator.`);
+                        return null;
+                    }
                     try {
-                        logger.info(`User not found for '${email}'. Creating new user.`);
+                        logger.info(`User not found for '${email}'. Creating new student user.`);
                         const newUserRecord = await adminAuth.createUser({
                             email,
                             emailVerified: false, // Verification email will be sent by client if needed
@@ -179,6 +193,9 @@ const getOrCreateUsers = async (emails, userType) => {
 const updateUserAssociations = async (classId, emails, userType, action, studentProfiles = {}, options = {}) => {
   if (!emails || emails.length === 0) {
     return;
+  }
+  if (userType !== 'student' && userType !== 'teacher') {
+    throw new Error(`Invalid userType "${userType}" passed to updateUserAssociations.`);
   }
 
   const { skipClassDocUpdate = false } = options;
@@ -338,16 +355,12 @@ export const onClassUpdate = onDocumentWritten({ document: 'classes/{classId}', 
   const publicConfigRef = db.collection('classes').doc(classId).collection('studentConfig').doc('public');
   if (!afterExists) {
     if (typeof publicConfigRef?.delete === 'function') {
-      publicConfigSyncPromise = publicConfigRef.delete().catch((err) => {
-        logger.warn(`Could not delete studentConfig/public for deleted class ${classId}:`, err);
-      });
+      publicConfigSyncPromise = publicConfigRef.delete();
     }
   } else if (!beforeExists || !arePublicStudentConfigsEqual(beforeData, afterData)) {
     const publicPayload = extractPublicStudentConfig(afterData);
     if (typeof publicConfigRef?.set === 'function') {
-      publicConfigSyncPromise = publicConfigRef.set(publicPayload).catch((err) => {
-        logger.warn(`Could not sync studentConfig/public for class ${classId}:`, err);
-      });
+      publicConfigSyncPromise = publicConfigRef.set(publicPayload);
     }
   }
 
@@ -585,8 +598,8 @@ export async function handleGetAllSystemStudentEmailsLogic(request, customDeps =
               const listUsersResult = await currentAuth.listUsers(1000, nextPageToken);
               for (const userRecord of listUsersResult.users) {
                 if (!userRecord.email) continue;
-                const role = userRecord.customClaims?.role || currentDeriveRole(userRecord.email);
-                if (role === 'student') {
+                // Require authoritative customClaims.role === 'student' (no email-domain fallback)
+                if (userRecord.customClaims?.role === 'student') {
                   emails.push(userRecord.email.trim().toLowerCase());
                 }
               }
@@ -711,7 +724,7 @@ export async function handleGetAllSystemStudentEmailsLogic(request, customDeps =
 }
 
 export const getAllSystemStudentEmails = onCall(
-  { region: FUNCTION_REGION, cors: CORS_ORIGINS },
+  { region: FUNCTION_REGION, cors: CORS_ORIGINS, enforceAppCheck: true },
   async (request) => {
     return handleGetAllSystemStudentEmailsLogic(request);
   }

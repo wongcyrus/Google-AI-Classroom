@@ -407,6 +407,13 @@ describe('useTeacherScreenBroadcast Hook', () => {
       expect.objectContaining({
         isBroadcasting: true,
         isPublic: true,
+        savedIsPublic: false,
+      }),
+      { merge: true }
+    );
+    expect(mockSetDoc).toHaveBeenCalledWith(
+      expect.objectContaining({ path: 'classes/CLASS_PUBLIC_TEST/screenBroadcastSecrets/pin' }),
+      expect.objectContaining({
         publicPin: '9988',
       }),
       { merge: true }
@@ -425,13 +432,20 @@ describe('useTeacherScreenBroadcast Hook', () => {
       expect.objectContaining({
         isBroadcasting: false,
         isPublic: false,
+        savedIsPublic: false,
+      }),
+      { merge: true }
+    );
+    expect(mockSetDoc).toHaveBeenCalledWith(
+      expect.objectContaining({ path: 'classes/CLASS_PUBLIC_TEST/screenBroadcastSecrets/pin' }),
+      expect.objectContaining({
         publicPin: null,
       }),
       { merge: true }
     );
   });
 
-  it('saves pre-configured public PIN to Firestore DB and hydrates it from DB across different computers', async () => {
+  it('saves pre-configured public PIN strictly to teacher-only secret doc and hydrates it across computers', async () => {
     const { result } = renderHook(() =>
       useTeacherScreenBroadcast({
         classId: 'CLASS_CROSS_DEVICE',
@@ -454,14 +468,19 @@ describe('useTeacherScreenBroadcast Hook', () => {
       expect.objectContaining({ path: 'classes/CLASS_CROSS_DEVICE/screenBroadcast/session' }),
       expect.objectContaining({
         isPublic: true,
+        savedIsPublic: false,
+      }),
+      { merge: true }
+    );
+    expect(mockSetDoc).toHaveBeenCalledWith(
+      expect.objectContaining({ path: 'classes/CLASS_CROSS_DEVICE/screenBroadcastSecrets/pin' }),
+      expect.objectContaining({
         publicPin: '4829',
-        savedPublicPin: '4829',
       }),
       { merge: true }
     );
 
-    // 2. Simulate opening on a second computer (empty localStorage) where Firestore DB returns saved session doc
-    localStorage.removeItem('gemini_public_broadcast_CLASS_SECOND_PC');
+    // 2. Simulate opening on a second computer where Firestore DB returns session + teacher-only secret doc
     const { result: secondPcResult } = renderHook(() =>
       useTeacherScreenBroadcast({
         classId: 'CLASS_SECOND_PC',
@@ -471,15 +490,21 @@ describe('useTeacherScreenBroadcast Hook', () => {
     );
 
     const sessionListener = docListeners.get('classes/CLASS_SECOND_PC/screenBroadcast/session');
+    const secretListener = docListeners.get('classes/CLASS_SECOND_PC/screenBroadcastSecrets/pin');
     expect(sessionListener).toBeDefined();
+    expect(secretListener).toBeDefined();
 
     await act(async () => {
       sessionListener({
         exists: () => true,
         data: () => ({
           isPublic: true,
-          publicPin: null,
-          savedPublicPin: '7744',
+        }),
+      });
+      secretListener({
+        exists: () => true,
+        data: () => ({
+          publicPin: '7744',
         }),
       });
     });

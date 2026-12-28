@@ -6,6 +6,7 @@ import { db, functions } from '../../firebase-config';
 import StudentBadge from '../common/StudentBadge';
 import { exportTaskGradingToExcel } from '../../utils/exportUtils';
 import { getStudentDisplayName, getStudentProfile, maskStudentEmail, maskStudentName, formatSafeStudentLabel, isPrivacyModeActive } from '../../utils/studentDisplayUtils';
+import { toSafeDriveUrl, openSafeExternalUrl, TRUSTED_GOOGLE_DRIVE_HOSTS } from '../../utils/safeUrl';
 import { useGoogleDrive } from '../../hooks/useGoogleDrive';
 import DriveBackupProgressModal from '../DriveBackupProgressModal';
 import './tasks.css';
@@ -701,7 +702,7 @@ const TaskGradingMatrixView = ({
     const isPrivacy = isPrivacyModeActive();
     const previewTitle = `${formatSafeStudentLabel(sub.displayName, sub.email, { privacyMode: isPrivacy })} - Attempt Video`;
     if (sub.driveWebViewLink && !sub.videoUrl && !sub.videoPath) {
-      window.open(sub.driveWebViewLink, '_blank', 'noopener,noreferrer');
+      openSafeExternalUrl(sub.driveWebViewLink, { allowedHosts: TRUSTED_GOOGLE_DRIVE_HOSTS });
       return;
     }
 
@@ -713,7 +714,7 @@ const TaskGradingMatrixView = ({
 
     if (!sub.videoPath) {
       if (sub.driveWebViewLink) {
-        window.open(sub.driveWebViewLink, '_blank', 'noopener,noreferrer');
+        openSafeExternalUrl(sub.driveWebViewLink, { allowedHosts: TRUSTED_GOOGLE_DRIVE_HOSTS });
       }
       return;
     }
@@ -1039,9 +1040,9 @@ const TaskGradingMatrixView = ({
                             <span>▶️</span> Watch
                           </button>
                         )}
-                        {sub.driveWebViewLink ? (
+                        {toSafeDriveUrl(sub.driveWebViewLink) ? (
                           <a
-                            href={sub.driveWebViewLink}
+                            href={toSafeDriveUrl(sub.driveWebViewLink)}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="inline-flex items-center gap-1 px-2 py-0.5 bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200 rounded text-[11px] font-bold"
@@ -1279,9 +1280,9 @@ const TaskGradingMatrixView = ({
                       <span>▶️</span> Watch Screencast
                     </button>
                   )}
-                  {activeSelectedSubmission.driveWebViewLink ? (
+                  {toSafeDriveUrl(activeSelectedSubmission.driveWebViewLink) ? (
                     <a
-                      href={activeSelectedSubmission.driveWebViewLink}
+                      href={toSafeDriveUrl(activeSelectedSubmission.driveWebViewLink)}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold flex items-center gap-1.5"

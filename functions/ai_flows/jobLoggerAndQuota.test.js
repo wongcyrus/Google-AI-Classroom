@@ -98,7 +98,7 @@ describe('jobLogger and quotaManagement Unit Tests', () => {
       expect(result).toBe(false);
     });
 
-    it('uses default quota $10 if class document does not exist', async () => {
+    it('fails closed (returns false) if class document does not exist', async () => {
       const mockClassGet = vi.fn().mockResolvedValue({
         exists: false,
       });
@@ -115,7 +115,7 @@ describe('jobLogger and quotaManagement Unit Tests', () => {
       mockCollection.mockReturnValue({ doc: vi.fn().mockReturnValue(mockClassDoc) });
 
       const result = await checkQuota('CLASS_NON_EXISTENT', 5.0);
-      expect(result).toBe(true);
+      expect(result).toBe(false);
     });
   });
 

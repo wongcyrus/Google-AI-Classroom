@@ -170,6 +170,9 @@ describe('projectMeetingFlows', () => {
 
   it('executes Two-Stage gemini-3.5-transcribe diarization + gemini-3.8-flash reasoning across grouped audioClips', async () => {
     mockDocGet.mockImplementation(async (path) => {
+      if (path === 'classes/it114115') {
+        return { exists: true, data: () => ({ ownerUid: 'teacher_1', aiQuota: 100 }) };
+      }
       if (path === 'classes/it114115/projectMeetings/m_wk5') {
         return {
           exists: true,
@@ -323,6 +326,12 @@ describe('projectMeetingFlows', () => {
   });
 
   it('supports pre-meeting AI Log Audit & Fake-Log Challenge Question generation (mode === "prepare_log_questions")', async () => {
+    mockDocGet.mockImplementation(async (path) => {
+      if (path === 'classes/it114115') {
+        return { exists: true, data: () => ({ ownerUid: 'teacher_1', aiQuota: 100 }) };
+      }
+      return { exists: false };
+    });
     mockGenerateWithResilience.mockResolvedValueOnce({
       response: {
         text: JSON.stringify({
@@ -396,6 +405,12 @@ describe('projectMeetingFlows', () => {
   });
 
   it('validates arguments, markdown fences, JSON fallback, and meetingId persistence in handlePrepareProjectLogQuestions', async () => {
+    mockDocGet.mockImplementation(async (path) => {
+      if (path === 'classes/c1') {
+        return { exists: true, data: () => ({ ownerUid: 'teacher_1', aiQuota: 100 }) };
+      }
+      return { exists: false };
+    });
     await expect(handlePrepareProjectLogQuestions({ classId: '' })).rejects.toThrow(/classId/);
     await expect(handlePrepareProjectLogQuestions({ classId: 'c1', weeklyLogs: [] })).rejects.toThrow(/weeklyLogs/);
 
@@ -447,6 +462,9 @@ describe('projectMeetingFlows', () => {
 
     // Full run with legacy audioStoragePath, prior week meetings, long-clip fallback, and non-JSON Stage 2 response
     mockDocGet.mockImplementation(async (path) => {
+      if (path === 'classes/c1') {
+        return { exists: true, data: () => ({ ownerUid: 'teacher_1', aiQuota: 100 }) };
+      }
       if (path === 'classes/c1/projectMeetings/m_long') {
         return {
           exists: true,
@@ -555,7 +573,7 @@ describe('projectMeetingFlows', () => {
             groupId: 'grp_a04',
             weekNumber: 11,
             audioClips: [
-              { clipId: 'c1', storagePath: 'projectMeetings/c1/g1/m1/voice_empty.webm', durationSeconds: 1, fileSize: 0 },
+              { clipId: 'c1', storagePath: 'projectMeetings/c1/grp_a04/m_empty_clip/voice_empty.webm', durationSeconds: 1, fileSize: 0 },
             ],
           }),
         };
@@ -884,6 +902,9 @@ describe('projectMeetingFlows', () => {
 
     it('sanitizes audio download URLs, falls back to gemini-3.8-flash on empty transcribe text, and deletes needsReanalysis', async () => {
       mockDocGet.mockImplementation(async (path) => {
+        if (path === 'classes/c1') {
+          return { exists: true, data: () => ({ ownerUid: 'teacher_1', aiQuota: 100 }) };
+        }
         if (path === 'classes/c1/projectMeetings/m_moved') {
           return {
             exists: true,
@@ -895,7 +916,7 @@ describe('projectMeetingFlows', () => {
                 {
                   clipId: 'c_moved_1',
                   label: 'Part 1',
-                  storagePath: 'https://firebasestorage.googleapis.com/v0/b/test-bucket.firebasestorage.app/o/projectMeetings%2Fc1%2Fgrp_a01%2Fm_old%2Fvoice_c1.webm?alt=media&token=xyz',
+                  storagePath: 'https://firebasestorage.googleapis.com/v0/b/test-bucket.firebasestorage.app/o/projectMeetings%2Fc1%2Fgrp_a04%2Fm_moved%2Fvoice_c1.webm?alt=media&token=xyz',
                   durationSeconds: 180,
                   mimeType: 'audio/webm',
                 },
@@ -960,6 +981,9 @@ describe('projectMeetingFlows', () => {
 
     it('processes meetings containing photo artifacts and mobile camera demo video clips while maintaining full backward compatibility', async () => {
       mockDocGet.mockImplementation(async (path) => {
+        if (path === 'classes/c1') {
+          return { exists: true, data: () => ({ ownerUid: 'teacher_1', aiQuota: 100 }) };
+        }
         if (path === 'classes/c1/projectMeetings/m_multimodal') {
           return {
             exists: true,
@@ -1288,7 +1312,7 @@ describe('projectMeetingFlows', () => {
 
       await expect(
         handleEmailProjectMeetingReport({ classId: 'c1', meetingId: 'm_no_members' })
-      ).rejects.toThrow(/No student recipients found/);
+      ).rejects.toThrow(/No matching authorized group member/);
 
       // 4. Authorization via cData.teachers[uid] or cData.ownerUid in emailProjectMeetingReport callable
       mockDocGet.mockImplementation(async (path) => {

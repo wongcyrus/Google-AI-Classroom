@@ -163,6 +163,7 @@ export async function uploadVideoToGoogleDrive({
   fileName,
   description = 'Classroom lecture recording',
   folderId = null,
+  makePublic = false,
   onProgress = () => {},
 }) {
   if (!accessToken) throw new Error('Access token is required for Google Drive upload');
@@ -242,11 +243,14 @@ export async function uploadVideoToGoogleDrive({
   const webViewLink = fileData.webViewLink || `https://drive.google.com/file/d/${fileId}/view`;
   const embedUrl = formatGoogleDriveEmbedUrl(fileId);
 
-  // Step 3: Grant public link-reader permission so students can view
-  try {
-    await setGoogleDriveFilePublic(fileId, accessToken);
-  } catch (permErr) {
-    console.warn('[GoogleDriveService] Permission grant warning (may be managed by domain policy):', permErr);
+  // Step 3: Keep uploads PRIVATE by default! Only grant public link-reader permission
+  // when explicitly requested by the caller (e.g., teacher-approved non-exam shared lectures).
+  if (makePublic === true) {
+    try {
+      await setGoogleDriveFilePublic(fileId, accessToken);
+    } catch (permErr) {
+      console.warn('[GoogleDriveService] Permission grant warning (may be managed by domain policy):', permErr);
+    }
   }
 
   return {
@@ -307,6 +311,7 @@ export async function uploadTextFileToGoogleDrive({
   fileName,
   mimeType = 'text/vtt',
   folderId = null,
+  makePublic = false,
 }) {
   if (!accessToken) throw new Error('Access token is required for Google Drive upload');
   if (typeof textContent !== 'string') throw new Error('textContent must be a string');
@@ -349,10 +354,12 @@ export async function uploadTextFileToGoogleDrive({
   const fileId = fileData.id;
   const webViewLink = fileData.webViewLink || `https://drive.google.com/file/d/${fileId}/view`;
 
-  try {
-    await setGoogleDriveFilePublic(fileId, accessToken);
-  } catch (permErr) {
-    console.warn(`[GoogleDriveService] Permission grant warning for ${fileName}:`, permErr);
+  if (makePublic === true) {
+    try {
+      await setGoogleDriveFilePublic(fileId, accessToken);
+    } catch (permErr) {
+      console.warn(`[GoogleDriveService] Permission grant warning for ${fileName}:`, permErr);
+    }
   }
 
   return {

@@ -74,40 +74,40 @@ export const processReportJob = onDocumentCreated(
       const startTimestamp = Timestamp.fromDate(startDate);
       const endTimestamp = Timestamp.fromDate(endDate);
 
-      // 1. Fetch Class Data & verify requester authorization
+      // 1. Fetch Class Data & strictly verify requester authorization (fail closed on missing/unverified/errored Auth!)
       const classDoc = await db.doc(`classes/${classId}`).get();
-      const classInfo = classDoc.exists ? classDoc.data() : { name: classId };
-
-      let verifiedRecipientEmail = '';
-      if (requesterUid) {
-        try {
-          const authUser = await getAuth().getUser(requesterUid);
-          const authEmailNorm = String(authUser.email || '').trim().toLowerCase();
-          const isAdminUser = authUser.customClaims?.role === 'admin';
-          const hasTeacherRole = isAdminUser || authUser.customClaims?.role === 'teacher';
-          const isClassTeacher = hasTeacherRole && Boolean(
-            (Array.isArray(classInfo?.teacherEmails) &&
-              classInfo.teacherEmails.some((e) => typeof e === 'string' && e.trim().toLowerCase() === authEmailNorm)) ||
-            (classInfo?.teachers && typeof classInfo.teachers === 'object' && (
-              Boolean(classInfo.teachers[requesterUid]) ||
-              Object.values(classInfo.teachers).some((v) => typeof v === 'string' && v.trim().toLowerCase() === authEmailNorm)
-            )) ||
-            classInfo?.teacherUid === requesterUid ||
-            classInfo?.ownerUid === requesterUid ||
-            classInfo?.createdBy === requesterUid ||
-            (typeof classInfo?.teacherEmail === 'string' && classInfo.teacherEmail.trim().toLowerCase() === authEmailNorm)
-          );
-          if (!isAdminUser && !isClassTeacher) {
-            throw new Error(`Requester ${requesterUid} is not authorized to generate incident dossiers for class ${classId}.`);
-          }
-          if (authUser.email && (isAdminUser || authUser.emailVerified)) {
-            verifiedRecipientEmail = authUser.email;
-          }
-        } catch (authErr) {
-          if (authErr.message?.includes('not authorized')) throw authErr;
-          console.warn(`[processReportJob] Could not resolve Auth user ${requesterUid}:`, authErr.message);
-        }
+      if (!classDoc.exists) {
+        throw new Error(`Class ${classId} not found.`);
       }
+      const classInfo = classDoc.data() || {};
+
+      if (!requesterUid || typeof requesterUid !== 'string') {
+        throw new Error('Unauthorized: requesterUid is required to generate incident dossiers.');
+      }
+
+      const authUser = await getAuth().getUser(requesterUid);
+      if (authUser.disabled) {
+        throw new Error(`Requester ${requesterUid} account is disabled.`);
+      }
+      const authEmailNorm = String(authUser.email || '').trim().toLowerCase();
+      const isAdminUser = authUser.customClaims?.role === 'admin';
+      const isVerifiedTeacher = authUser.emailVerified === true && authUser.customClaims?.role === 'teacher';
+      const isClassTeacher = isVerifiedTeacher && Boolean(
+        (Array.isArray(classInfo?.teacherEmails) &&
+          classInfo.teacherEmails.some((e) => typeof e === 'string' && e.trim().toLowerCase() === authEmailNorm)) ||
+        (classInfo?.teachers && typeof classInfo.teachers === 'object' && (
+          Boolean(classInfo.teachers[requesterUid]) ||
+          Object.values(classInfo.teachers).some((v) => typeof v === 'string' && v.trim().toLowerCase() === authEmailNorm)
+        )) ||
+        classInfo?.teacherUid === requesterUid ||
+        classInfo?.ownerUid === requesterUid ||
+        classInfo?.createdBy === requesterUid ||
+        (typeof classInfo?.teacherEmail === 'string' && classInfo.teacherEmail.trim().toLowerCase() === authEmailNorm)
+      );
+      if (!isAdminUser && !isClassTeacher) {
+        throw new Error(`Requester ${requesterUid} is not authorized to generate incident dossiers for class ${classId}.`);
+      }
+      const verifiedRecipientEmail = (authUser.email && (isAdminUser || authUser.emailVerified)) ? authUser.email : '';
 
       // 2. Fetch Students & Student Properties (support classInfo.students map/array, subcollection, and studentProperties)
       const studentMap = {};
@@ -282,13 +282,18 @@ export const processReportJob = onDocumentCreated(
           ],
         ];
 
+        const sanitizeCsvCell = (val) => {
+          const s = String(val ?? '');
+          return /^[\s]*[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+        };
+
         studentReports.forEach((sr) => {
           if (sr.irregularities.length === 0) {
             csvRows.push([
-              classId,
-              sr.student.id || '',
-              sr.student.email || '',
-              sr.student.name || sr.student.displayName || '',
+              sanitizeCsvCell(classId),
+              sanitizeCsvCell(sr.student.id || ''),
+              sanitizeCsvCell(sr.student.email || ''),
+              sanitizeCsvCell(sr.student.name || sr.student.displayName || ''),
               'N/A',
               'NO_INCIDENTS_RECORDED',
               'CLEAN',
@@ -300,16 +305,16 @@ export const processReportJob = onDocumentCreated(
             sr.irregularities.forEach((ir) => {
               const irTime = ir.timestamp?.toDate ? ir.timestamp.toDate().toISOString() : ir.timestamp || '';
               csvRows.push([
-                classId,
-                sr.student.id || '',
-                sr.student.email || '',
-                sr.student.name || sr.student.displayName || '',
-                irTime,
-                ir.type || ir.title || 'Irregularity',
-                ir.severity || 'medium',
-                ir.details || ir.description || ir.message || '',
-                ir.audioTranscriptSnippet || '',
-                ir.screenshotPath || ir.imagePath || '',
+                sanitizeCsvCell(classId),
+                sanitizeCsvCell(sr.student.id || ''),
+                sanitizeCsvCell(sr.student.email || ''),
+                sanitizeCsvCell(sr.student.name || sr.student.displayName || ''),
+                sanitizeCsvCell(irTime),
+                sanitizeCsvCell(ir.type || ir.title || 'Irregularity'),
+                sanitizeCsvCell(ir.severity || 'medium'),
+                sanitizeCsvCell(ir.details || ir.description || ir.message || ''),
+                sanitizeCsvCell(ir.audioTranscriptSnippet || ''),
+                sanitizeCsvCell(ir.screenshotPath || ir.imagePath || ''),
               ]);
             });
           }

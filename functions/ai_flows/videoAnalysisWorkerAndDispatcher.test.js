@@ -86,6 +86,7 @@ vi.mock('firebase-functions/v2/tasks', () => ({
 
 vi.mock('./analysisFlows.js', () => ({
   analyzeSingleVideoFlow: mockAnalyzeFlow,
+  computeVideoPromptHash: vi.fn((prompt, model) => `hash_${prompt}_${model}`),
 }));
 
 vi.mock('./cost.js', () => ({
@@ -151,14 +152,14 @@ describe('Video Analysis Dispatcher and Worker Full Flows', () => {
             data: () => ({
               studentUid: 's1',
               studentEmail: 's1@test.com',
-              videoPath: 'videos/c1/s1.mp4',
+              videoPath: 'videos/CLASS_1/s1.mp4',
             }),
           });
           cb({
             data: () => ({
               studentUid: 's1',
               studentEmail: 's1@test.com',
-              videoPath: 'videos/c1/s1.mp4', // duplicate to test de-duplication
+              videoPath: 'videos/CLASS_1/s1.mp4', // duplicate to test de-duplication
             }),
           });
         },
@@ -325,12 +326,19 @@ describe('Video Analysis Dispatcher and Worker Full Flows', () => {
   });
 
   describe('resolveVideoDetails edge cases and truncation', () => {
-    it('handles https URLs from external buckets and leading slashes', () => {
+    it('rejects cross-bucket external URLs and normalizes leading slashes within expected bucket', () => {
       const extRes = resolveVideoDetails(
         { videoPath: 'https://storage.googleapis.com/other-bucket/videos/c1/s1.mp4' },
         'test-bucket.appspot.com'
       );
-      expect(extRes.relativePath).toBe('videos/c1/s1.mp4');
+      expect(extRes.relativePath).toBe('');
+      expect(extRes.gsUri).toBe('');
+
+      const sameBucketRes = resolveVideoDetails(
+        { videoPath: 'https://storage.googleapis.com/test-bucket.appspot.com/videos/c1/s1.mp4' },
+        'test-bucket.appspot.com'
+      );
+      expect(sameBucketRes.relativePath).toBe('videos/c1/s1.mp4');
 
       const slashRes = resolveVideoDetails(
         { videoPath: '/videos/c1/s1.mp4' },
@@ -342,7 +350,8 @@ describe('Video Analysis Dispatcher and Worker Full Flows', () => {
         { videoPath: 'gs://other-bucket/videos/c1/s1.mp4' },
         'test-bucket.appspot.com'
       );
-      expect(gsOtherRes.relativePath).toBe('videos/c1/s1.mp4');
+      expect(gsOtherRes.relativePath).toBe('');
+      expect(gsOtherRes.gsUri).toBe('');
     });
 
     it('processes job with Date object or string timestamps for startTime and endTime', async () => {

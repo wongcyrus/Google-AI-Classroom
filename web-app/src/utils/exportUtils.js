@@ -18,7 +18,11 @@ import readXlsxFile from 'read-excel-file/universal';
 export function escapeCsvField(val) {
   if (val === null || val === undefined) return '""';
   if (val instanceof Date) return `"${val.toISOString()}"`;
-  const str = typeof val === 'object' ? JSON.stringify(val) : String(val);
+  let str = typeof val === 'object' ? JSON.stringify(val) : String(val);
+  // Neutralize spreadsheet CSV/Excel formula injection (=, +, -, @, tab, CR)
+  if (/^[=+\-@\t\r]/.test(str)) {
+    str = `'${str}`;
+  }
   return `"${str.replace(/"/g, '""')}"`;
 }
 

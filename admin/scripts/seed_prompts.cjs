@@ -3,19 +3,28 @@ const admin = require('firebase-admin');
 const { getFirestore, FieldValue } = require('firebase-admin/firestore');
 const fs = require('fs');
 const path = require('path');
+const { resolveExplicitProjectId } = require('./_projectGuard.cjs');
 
 // Initialize Firebase Admin SDK
 function initializeFirebase() {
+    const projectId = resolveExplicitProjectId({
+        allowProduction: true,
+        prodConfirmFlag: '--confirm-production',
+        usage: 'node admin/scripts/seed_prompts.cjs <projectId> [--confirm-production]',
+    });
     const serviceAccountPath = path.join(__dirname, '..', 'sp.json');
     let app;
     if (fs.existsSync(serviceAccountPath)) {
         const serviceAccount = require(serviceAccountPath);
+        if (serviceAccount.project_id && serviceAccount.project_id !== projectId) {
+            console.error(`🛑 SAFETY ABORT: sp.json project_id (${serviceAccount.project_id}) does not match explicit target (${projectId}).`);
+            process.exit(1);
+        }
         app = admin.initializeApp({
             credential: admin.credential.cert(serviceAccount)
         });
         console.log('Initialized Firebase Admin with sp.json');
     } else {
-        const projectId = process.argv[2] || process.env.GOOGLE_CLOUD_PROJECT || process.env.GCLOUD_PROJECT || 'it114115-2627';
         app = admin.initializeApp({ projectId });
         console.log(`Initialized Firebase Admin using Application Default Credentials for project: ${projectId}`);
     }

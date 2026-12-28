@@ -13,7 +13,8 @@ const escapeHtml = (str = '') =>
 export function buildWatchUrl({ classId, pin, customUrl = null }) {
   if (customUrl) return customUrl;
   const origin = typeof window !== 'undefined' && window.location?.origin ? window.location.origin : '';
-  return `${origin}/live/${classId}${pin ? `?pin=${pin}` : ''}`;
+  const encodedClassId = encodeURIComponent(String(classId || ''));
+  return `${origin}/live/${encodedClassId}${pin ? `?pin=${encodeURIComponent(String(pin))}` : ''}`;
 }
 
 export function openProjectorQrPopup({
@@ -224,41 +225,41 @@ export function openProjectorQrPopup({
       <button id="close-btn" class="btn btn-primary" type="button">Done</button>
     </div>
   </div>
-  <script>
-    (function() {
-      var copyBtn = document.getElementById('copy-btn');
-      var watchInput = document.getElementById('watch-url');
-      var fsBtn = document.getElementById('fs-btn');
-      var closeBtn = document.getElementById('close-btn');
-      if (copyBtn && watchInput) {
-        copyBtn.addEventListener('click', function() {
-          if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(watchInput.value);
-          } else {
-            watchInput.select();
-            document.execCommand('copy');
-          }
-          copyBtn.textContent = '✅ Copied!';
-          setTimeout(function() { copyBtn.textContent = '📋 Copy Link'; }, 2500);
-        });
-      }
-      if (fsBtn) {
-        fsBtn.addEventListener('click', function() {
-          if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
-            document.documentElement.requestFullscreen().catch(function(){});
-          } else if (document.exitFullscreen) {
-            document.exitFullscreen().catch(function(){});
-          }
-        });
-      }
-      if (closeBtn) {
-        closeBtn.addEventListener('click', function() { window.close(); });
-      }
-    })();
-  </script>
 </body>
 </html>`);
     popupWin.document.close();
+
+    // Attach event handlers via DOM API (CSP-safe: zero inline <script> required)
+    const copyBtn = popupWin.document.getElementById('copy-btn');
+    const watchInput = popupWin.document.getElementById('watch-url');
+    const fsBtn = popupWin.document.getElementById('fs-btn');
+    const closeBtn = popupWin.document.getElementById('close-btn');
+    if (copyBtn && watchInput) {
+      copyBtn.addEventListener('click', () => {
+        if (popupWin.navigator?.clipboard?.writeText) {
+          popupWin.navigator.clipboard.writeText(watchInput.value).catch(() => {});
+        } else if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+          navigator.clipboard.writeText(watchInput.value).catch(() => {});
+        }
+        copyBtn.textContent = '✅ Copied!';
+        setTimeout(() => {
+          if (!popupWin.closed) copyBtn.textContent = '📋 Copy Link';
+        }, 2500);
+      });
+    }
+    if (fsBtn) {
+      fsBtn.addEventListener('click', () => {
+        const docEl = popupWin.document.documentElement;
+        if (!popupWin.document.fullscreenElement && docEl?.requestFullscreen) {
+          docEl.requestFullscreen().catch(() => {});
+        } else if (popupWin.document.exitFullscreen) {
+          popupWin.document.exitFullscreen().catch(() => {});
+        }
+      });
+    }
+    if (closeBtn) {
+      closeBtn.addEventListener('click', () => popupWin.close());
+    }
     if (typeof popupWin.focus === 'function') {
       popupWin.focus();
     }

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const {
   mockDocSet,
@@ -162,7 +162,10 @@ import {
 } from '@simplewebauthn/server';
 
 describe('WebAuthn Passkey Flows Backend', () => {
+  const prevGcloudProject = process.env.GCLOUD_PROJECT;
+
   beforeEach(() => {
+    process.env.GCLOUD_PROJECT = 'it114115-2627';
     vi.clearAllMocks();
     mockDocGet.mockReset();
     mockCollectionGet.mockReset();
@@ -177,10 +180,15 @@ describe('WebAuthn Passkey Flows Backend', () => {
     });
   });
 
+  afterEach(() => {
+    if (prevGcloudProject === undefined) delete process.env.GCLOUD_PROJECT;
+    else process.env.GCLOUD_PROJECT = prevGcloudProject;
+  });
+
   describe('resolveRpId', () => {
-    it('returns clientRpId if allowed or configured via CUSTOM_DOMAINS env', () => {
+    it('returns clientRpId if allowed for current project or configured via CUSTOM_DOMAINS env', () => {
       expect(resolveRpId('localhost')).toBe('localhost');
-      expect(resolveRpId('it114115-dev-2026.web.app')).toBe('it114115-dev-2026.web.app');
+      expect(resolveRpId('it114115-2627.web.app')).toBe('it114115-2627.web.app');
 
       const prevCustom = process.env.CUSTOM_DOMAINS;
       process.env.CUSTOM_DOMAINS = 'custom.example.edu,www.custom.example.edu';
@@ -190,8 +198,9 @@ describe('WebAuthn Passkey Flows Backend', () => {
       else process.env.CUSTOM_DOMAINS = prevCustom;
     });
 
-    it('falls back to default production RP ID when unlisted or missing', () => {
-      expect(resolveRpId('unknown-phishing-domain.com')).toBe('it114115-2627.web.app');
+    it('rejects unlisted/phishing RP IDs (fail closed) and resolves current project default when omitted', () => {
+      expect(() => resolveRpId('unknown-phishing-domain.com')).toThrow('Unauthorized RP ID');
+      expect(() => resolveRpId('it114115-dev-2026.web.app')).toThrow('Unauthorized RP ID');
       expect(resolveRpId(null)).toBe('it114115-2627.web.app');
     });
   });
@@ -202,6 +211,7 @@ describe('WebAuthn Passkey Flows Backend', () => {
         studentUid: 'student_1',
         studentEmail: 's1@stu.vtc.edu.hk',
         classId: 'class_101',
+        role: 'student',
       });
 
       expect(res.tokenId).toBeDefined();
@@ -211,6 +221,7 @@ describe('WebAuthn Passkey Flows Backend', () => {
           studentUid: 'student_1',
           studentEmail: 's1@stu.vtc.edu.hk',
           classId: 'class_101',
+          role: 'student',
           used: false,
         })
       );
@@ -221,6 +232,7 @@ describe('WebAuthn Passkey Flows Backend', () => {
         studentUid: 'teacher_1',
         studentEmail: 'cywong@vtc.edu.hk',
         classId: null,
+        role: 'teacher',
       });
 
       expect(res.tokenId).toBeDefined();
@@ -233,6 +245,16 @@ describe('WebAuthn Passkey Flows Backend', () => {
           used: false,
         })
       );
+    });
+
+    it('rejects pairing token request when authoritative role claim is missing', async () => {
+      await expect(
+        handleRequestPasskeyPairingToken({
+          studentUid: 'student_1',
+          studentEmail: 's1@stu.vtc.edu.hk',
+          classId: 'class_101',
+        })
+      ).rejects.toThrow('Account role claim is missing or revoked.');
     });
 
     it('throws unauthenticated error when studentUid is missing', async () => {
@@ -290,6 +312,7 @@ describe('WebAuthn Passkey Flows Backend', () => {
           studentUid: 'student_1',
           studentEmail: 's1@stu.vtc.edu.hk',
           currentChallenge: 'mock-reg-challenge',
+          rpIdUsed: 'it114115-2627.web.app',
           expiresAtMillis: Date.now() + 600000,
           used: false,
         }),
@@ -307,6 +330,7 @@ describe('WebAuthn Passkey Flows Backend', () => {
         attestationResponse: { id: 'hardware-cred-abc', response: {} },
         clientRpId: 'it114115-2627.web.app',
         deviceModel: 'iPhone 15 Pro',
+        deviceFingerprint: 'mdev_iphone15pro_s1',
       });
 
       expect(result.verified).toBe(true);
@@ -317,6 +341,7 @@ describe('WebAuthn Passkey Flows Backend', () => {
           credentialID: 'hardware-cred-abc',
           counter: 0,
           deviceModel: 'iPhone 15 Pro',
+          deviceFingerprint: 'mdev_iphone15pro_s1',
         })
       );
       expect(mockDocUpdate).toHaveBeenCalledWith(
@@ -331,6 +356,7 @@ describe('WebAuthn Passkey Flows Backend', () => {
           studentUid: 'student_2',
           studentEmail: 's2@stu.vtc.edu.hk',
           currentChallenge: 'mock-reg-challenge',
+          rpIdUsed: 'it114115-2627.web.app',
           expiresAtMillis: Date.now() + 600000,
           used: false,
         }),
@@ -349,7 +375,7 @@ describe('WebAuthn Passkey Flows Backend', () => {
           deviceModel: 'iPhone 15 Pro',
           deviceFingerprint: 'mdev_phone_student1',
         })
-      ).rejects.toThrow('Hardware Lock: This physical phone is already bound to student account');
+      ).rejects.toThrow('Hardware Lock: This physical phone is already bound to another student account');
     });
 
     it('ALLOWS multi-role device sharing when incoming user is a teacher or whitelisted', async () => {
@@ -360,10 +386,18 @@ describe('WebAuthn Passkey Flows Backend', () => {
           studentEmail: 'cywong@vtc.edu.hk',
           role: 'teacher',
           currentChallenge: 'mock-reg-challenge',
+          rpIdUsed: 'it114115-2627.web.app',
           expiresAtMillis: Date.now() + 600000,
           used: false,
         }),
       };
+      mockGetUser.mockResolvedValueOnce({
+        uid: 'teacher_cywong',
+        email: 'cywong@vtc.edu.hk',
+        emailVerified: true,
+        disabled: false,
+        customClaims: { role: 'teacher' },
+      });
       mockDocGet
         .mockResolvedValueOnce(tokenDocSnap)
         .mockResolvedValueOnce({ exists: false })
@@ -405,6 +439,7 @@ describe('WebAuthn Passkey Flows Backend', () => {
           studentUid: 'student_1',
           studentEmail: 's1@stu.vtc.edu.hk',
           currentChallenge: 'mock-reg-challenge',
+          rpIdUsed: 'it114115-2627.web.app',
           expiresAtMillis: Date.now() + 600000,
           used: false,
         }),
@@ -459,6 +494,7 @@ describe('WebAuthn Passkey Flows Backend', () => {
           studentEmail: 'student99@stu.vtc.edu.hk',
           role: 'student',
           currentChallenge: 'mock-reg-challenge',
+          rpIdUsed: 'it114115-2627.web.app',
           expiresAtMillis: Date.now() + 600000,
         }),
       };
@@ -499,6 +535,7 @@ describe('WebAuthn Passkey Flows Backend', () => {
           studentUid: 'student_1',
           studentEmail: 's1@stu.vtc.edu.hk',
           currentChallenge: 'mock-reg-challenge',
+          rpIdUsed: 'it114115-2627.web.app',
           expiresAtMillis: Date.now() + 600000,
           used: false,
         }),
@@ -513,13 +550,14 @@ describe('WebAuthn Passkey Flows Backend', () => {
           pairingToken: 'token-overwrite',
           attestationResponse: { id: 'new-cred', response: {} },
           clientRpId: 'it114115-2627.web.app',
+          deviceFingerprint: 'mdev_phone_student1',
         })
       ).rejects.toThrow(/already paired/);
     });
   });
 
   describe('handleGetPasskeyAuthOptions', () => {
-    it('returns WebAuthn authentication options for pending bingo check', async () => {
+    it('returns WebAuthn authentication options for pending bingo check with masked email', async () => {
       // 1. Bingo doc
       mockDocGet.mockResolvedValueOnce({
         exists: true,
@@ -549,7 +587,7 @@ describe('WebAuthn Passkey Flows Backend', () => {
       });
 
       expect(res.options.challenge).toBe('mock-auth-challenge');
-      expect(res.studentEmail).toBe('s1@stu.vtc.edu.hk');
+      expect(res.studentEmail).toBe('s1***@stu.vtc.edu.hk');
       expect(mockDocUpdate).toHaveBeenCalledWith(
         expect.objectContaining({
           passkeyChallenge: 'mock-auth-challenge',
@@ -582,6 +620,7 @@ describe('WebAuthn Passkey Flows Backend', () => {
           studentUid: 'student_1',
           result: 'pending',
           passkeyChallenge: 'mock-auth-challenge',
+          passkeyRpIdUsed: 'it114115-2627.web.app',
           issuedAtMillis: Date.now() - 2500,
         }),
       });
@@ -592,6 +631,7 @@ describe('WebAuthn Passkey Flows Backend', () => {
         data: () => ({
           credentialID: 'hardware-cred-abc',
           credentialPublicKey: Buffer.from(new Uint8Array([1, 2, 3, 4])).toString('base64'),
+          deviceFingerprint: 'mdev_phone_student1',
           counter: 0,
         }),
       });
@@ -603,6 +643,7 @@ describe('WebAuthn Passkey Flows Backend', () => {
           studentUid: 'student_1',
           result: 'pending',
           passkeyChallenge: 'mock-auth-challenge',
+          passkeyRpIdUsed: 'it114115-2627.web.app',
           issuedAtMillis: Date.now() - 2500,
         }),
       });
@@ -611,6 +652,7 @@ describe('WebAuthn Passkey Flows Backend', () => {
         classId: 'class_1',
         bingoId: 'bingo_123',
         assertionResponse: { id: 'hardware-cred-abc', response: {} },
+        deviceFingerprint: 'mdev_phone_student1',
         timeToCompleteMillis: 2100,
       });
 
@@ -636,6 +678,7 @@ describe('WebAuthn Passkey Flows Backend', () => {
           studentUid: 'student_1',
           result: 'pending',
           passkeyChallenge: 'mock-auth-challenge',
+          passkeyRpIdUsed: 'it114115-2627.web.app',
         }),
       });
 
@@ -643,6 +686,7 @@ describe('WebAuthn Passkey Flows Backend', () => {
         exists: true,
         data: () => ({
           credentialID: 'hardware-cred-abc',
+          deviceFingerprint: 'mdev_phone_student1',
         }),
       });
 
@@ -651,8 +695,37 @@ describe('WebAuthn Passkey Flows Backend', () => {
           classId: 'class_1',
           bingoId: 'bingo_123',
           assertionResponse: { id: 'different-impostor-cred', response: {} },
+          deviceFingerprint: 'mdev_phone_student1',
         })
       ).rejects.toThrow('Credential mismatch');
+    });
+
+    it('rejects assertion when deviceFingerprint is missing (fail closed)', async () => {
+      mockDocGet.mockResolvedValueOnce({
+        exists: true,
+        data: () => ({
+          studentUid: 'student_1',
+          result: 'pending',
+          passkeyChallenge: 'mock-auth-challenge',
+          passkeyRpIdUsed: 'it114115-2627.web.app',
+        }),
+      });
+
+      mockDocGet.mockResolvedValueOnce({
+        exists: true,
+        data: () => ({
+          credentialID: 'hardware-cred-abc',
+          deviceFingerprint: 'mdev_phone_original',
+        }),
+      });
+
+      await expect(
+        handleVerifyPasskeyAuth({
+          classId: 'class_1',
+          bingoId: 'bingo_123',
+          assertionResponse: { id: 'hardware-cred-abc', response: {} },
+        })
+      ).rejects.toThrow('A valid mobile device fingerprint is required');
     });
 
     it('rejects assertion when deviceFingerprint does not match registered mobile phone', async () => {
@@ -662,6 +735,7 @@ describe('WebAuthn Passkey Flows Backend', () => {
           studentUid: 'student_1',
           result: 'pending',
           passkeyChallenge: 'mock-auth-challenge',
+          passkeyRpIdUsed: 'it114115-2627.web.app',
         }),
       });
 
@@ -1115,7 +1189,7 @@ describe('WebAuthn Passkey Flows Backend', () => {
       await expect(handleVerifyDesktopLoginPasskey({})).rejects.toThrow('Missing sessionId or authenticationResponse.');
     });
 
-    it('throws error if token is expired during verification', async () => {
+    it('throws error if token is missing or expired during verification (no tokenUsed fallback)', async () => {
       const secret = 'desktop-secret-abc';
       mockDocGet.mockResolvedValueOnce({
         exists: true,
@@ -1134,10 +1208,10 @@ describe('WebAuthn Passkey Flows Backend', () => {
           sessionId: 'session_1',
           authenticationResponse: { id: 'some_cred' },
         })
-      ).rejects.toThrow('The scanned login QR token has expired.');
+      ).rejects.toThrow('The scanned login QR token is missing or expired.');
     });
 
-    it('throws error if no student passkey matches device credential ID', async () => {
+    it('throws error if sessionSecret is missing (fail closed)', async () => {
       mockDocGet.mockResolvedValueOnce({
         exists: true,
         data: () => ({
@@ -1147,12 +1221,39 @@ describe('WebAuthn Passkey Flows Backend', () => {
         }),
       });
 
+      await expect(
+        handleVerifyDesktopLoginPasskey({
+          sessionId: 'session_no_secret',
+          token: '1234567890abcdef',
+          authenticationResponse: { id: 'some_cred' },
+        })
+      ).rejects.toThrow('Login session is missing required security secret.');
+    });
+
+    it('throws error if no student passkey matches device credential ID', async () => {
+      const secret = 'desktop-secret-abc';
+      const now = Date.now();
+      const validToken = computeDesktopQrToken(secret, Math.floor(now / (15 * 1000)));
+      mockDocGet.mockResolvedValueOnce({
+        exists: true,
+        data: () => ({
+          status: 'pending',
+          sessionSecret: secret,
+          rotationIntervalSeconds: 15,
+          expiresAtMillis: now + 60000,
+          challenge: 'mock-auth-challenge',
+          rpIdUsed: 'it114115-2627.web.app',
+        }),
+      });
+
       mockCollectionGet.mockResolvedValueOnce({ empty: true, docs: [] });
 
       await expect(
         handleVerifyDesktopLoginPasskey({
           sessionId: 'session_1',
+          token: validToken,
           authenticationResponse: { id: 'unregistered_cred' },
+          deviceFingerprint: 'mdev_phone_unreg1',
         })
       ).rejects.toThrow('No passkey found matching this mobile device.');
     });
@@ -1199,6 +1300,7 @@ describe('WebAuthn Passkey Flows Backend', () => {
               studentEmail: 'alex@stu.vtc.edu.hk',
               credentialID: 'hardware-cred-abc',
               credentialPublicKey: Buffer.from([1, 2, 3, 4]).toString('base64'),
+              deviceFingerprint: 'mdev_alex_iphone15',
               counter: 0,
               deviceModel: 'iPhone 15 Pro',
             }),
@@ -1210,6 +1312,7 @@ describe('WebAuthn Passkey Flows Backend', () => {
         sessionId: 'session_1',
         token: validToken,
         authenticationResponse: { id: 'hardware-cred-abc' },
+        deviceFingerprint: 'mdev_alex_iphone15',
       });
 
       expect(res.verified).toBe(true);
@@ -1321,6 +1424,7 @@ describe('WebAuthn Passkey Flows Backend', () => {
               role: 'teacher',
               credentialID: 'hardware-cred-teacher',
               credentialPublicKey: Buffer.from([1, 2, 3, 4]).toString('base64'),
+              deviceFingerprint: 'mdev_teacher_iphone16',
               counter: 2,
               deviceModel: 'iPhone 16 Pro',
             }),
@@ -1332,6 +1436,7 @@ describe('WebAuthn Passkey Flows Backend', () => {
         sessionId: 'session_teacher',
         token: validToken,
         authenticationResponse: { id: 'hardware-cred-teacher' },
+        deviceFingerprint: 'mdev_teacher_iphone16',
       });
 
       expect(res.verified).toBe(true);
@@ -1355,12 +1460,18 @@ describe('WebAuthn Passkey Flows Backend', () => {
     });
 
     it('throws error when deviceFingerprint does not match the bound passkey device', async () => {
+      const secret = 'desktop-secret-mismatch';
+      const now = Date.now();
+      const validToken = computeDesktopQrToken(secret, Math.floor(now / (15 * 1000)));
       mockDocGet.mockResolvedValueOnce({
         exists: true,
         data: () => ({
           status: 'pending',
+          sessionSecret: secret,
+          rotationIntervalSeconds: 15,
           challenge: 'mock-login-challenge',
-          expiresAtMillis: Date.now() + 60000,
+          rpIdUsed: 'it114115-2627.web.app',
+          expiresAtMillis: now + 60000,
         }),
       });
 
@@ -1383,6 +1494,7 @@ describe('WebAuthn Passkey Flows Backend', () => {
       await expect(
         handleVerifyDesktopLoginPasskey({
           sessionId: 'session_1',
+          token: validToken,
           authenticationResponse: { id: 'hardware-cred-abc' },
           deviceFingerprint: 'mdev_phone_different',
         })
@@ -1417,29 +1529,57 @@ describe('WebAuthn Passkey Flows Backend', () => {
     });
 
     it('throws error when login session lacks challenge', async () => {
+      const secret = 'desktop-secret-nochal';
+      const now = Date.now();
+      const validToken = computeDesktopQrToken(secret, Math.floor(now / (15 * 1000)));
       mockDocGet.mockResolvedValueOnce({
         exists: true,
-        data: () => ({ status: 'pending', expiresAtMillis: Date.now() + 60000, challenge: null }),
+        data: () => ({
+          status: 'pending',
+          sessionSecret: secret,
+          rotationIntervalSeconds: 15,
+          expiresAtMillis: now + 60000,
+          challenge: null,
+        }),
       });
       await expect(
-        handleVerifyDesktopLoginPasskey({ sessionId: 's_no_chal', authenticationResponse: { id: 'c1' } })
+        handleVerifyDesktopLoginPasskey({ sessionId: 's_no_chal', token: validToken, authenticationResponse: { id: 'c1' } })
       ).rejects.toThrow('Missing challenge in login session.');
     });
 
     it('throws error when authentication response lacks credential id', async () => {
+      const secret = 'desktop-secret-nocred';
+      const now = Date.now();
+      const validToken = computeDesktopQrToken(secret, Math.floor(now / (15 * 1000)));
       mockDocGet.mockResolvedValueOnce({
         exists: true,
-        data: () => ({ status: 'pending', expiresAtMillis: Date.now() + 60000, challenge: 'chal' }),
+        data: () => ({
+          status: 'pending',
+          sessionSecret: secret,
+          rotationIntervalSeconds: 15,
+          expiresAtMillis: now + 60000,
+          challenge: 'chal',
+        }),
       });
       await expect(
-        handleVerifyDesktopLoginPasskey({ sessionId: 's1', authenticationResponse: {} })
+        handleVerifyDesktopLoginPasskey({ sessionId: 's1', token: validToken, authenticationResponse: {} })
       ).rejects.toThrow('Missing credential ID in authentication response.');
     });
 
     it('throws error when WebAuthn verification fails or is unverified', async () => {
+      const secret = 'desktop-secret-fail';
+      const now = Date.now();
+      const validToken = computeDesktopQrToken(secret, Math.floor(now / (15 * 1000)));
       mockDocGet.mockResolvedValueOnce({
         exists: true,
-        data: () => ({ status: 'pending', expiresAtMillis: Date.now() + 60000, challenge: 'chal' }),
+        data: () => ({
+          status: 'pending',
+          sessionSecret: secret,
+          rotationIntervalSeconds: 15,
+          rpIdUsed: 'it114115-2627.web.app',
+          expiresAtMillis: now + 60000,
+          challenge: 'chal',
+        }),
       });
       mockCollectionGet.mockResolvedValueOnce({
         empty: false,
@@ -1448,6 +1588,7 @@ describe('WebAuthn Passkey Flows Backend', () => {
           data: () => ({
             credentialID: 'cred_fail',
             credentialPublicKey: Buffer.from('pk').toString('base64'),
+            deviceFingerprint: 'mdev_phone_fail1',
           }),
         }],
       });
@@ -1457,7 +1598,9 @@ describe('WebAuthn Passkey Flows Backend', () => {
       await expect(
         handleVerifyDesktopLoginPasskey({
           sessionId: 's1',
+          token: validToken,
           authenticationResponse: { id: 'cred_fail' },
+          deviceFingerprint: 'mdev_phone_fail1',
         })
       ).rejects.toThrow('Passkey biometric verification failed.');
     });
@@ -1507,15 +1650,22 @@ describe('WebAuthn Passkey Flows Backend', () => {
     });
 
     it('approves bypass and writes lesson passkeyBypass property with audit log', async () => {
-      mockDocGet.mockResolvedValueOnce({
-        exists: true,
-        data: () => ({
-          studentUid: 'alex',
-          studentEmail: 'alex@vtc.edu.hk',
-          reason: 'Battery Depleted',
-          deskNumber: 'Desk #14',
-        }),
-      });
+      mockDocGet
+        .mockResolvedValueOnce({
+          exists: true,
+          data: () => ({
+            studentUid: 'alex',
+            studentEmail: 'alex@vtc.edu.hk',
+            reason: 'Battery Depleted',
+            deskNumber: 'Desk #14',
+          }),
+        })
+        .mockResolvedValueOnce({
+          exists: true,
+          data: () => ({
+            students: { alex: 'alex@vtc.edu.hk' },
+          }),
+        });
 
       const res = await handleApproveTeacherPasskeyBypass({
         requestId: 'req_123',
@@ -1664,8 +1814,7 @@ describe('WebAuthn Passkey Flows Backend', () => {
       );
     });
 
-    it('resolves studentUid from Firebase Auth when neither passkey nor class doc has it', async () => {
-      mockCollectionGet.mockResolvedValueOnce({ empty: true, docs: [] });
+    it('rejects bypass approval when student is not enrolled in class roster (no global Auth fallback)', async () => {
       mockDocGet.mockImplementation((path) => {
         if (path === 'classes/class_it101') {
           return Promise.resolve({
@@ -1675,19 +1824,16 @@ describe('WebAuthn Passkey Flows Backend', () => {
         }
         return Promise.resolve({ exists: false });
       });
-      mockGetUserByEmail.mockResolvedValueOnce({ uid: 'student_from_auth_uid' });
 
-      const res = await handleApproveTeacherPasskeyBypass({
-        classId: 'class_it101',
-        studentEmail: 'authonly@vtc.edu.hk',
-        teacherEmail: 'teacher@vtc.edu.hk',
-        bypassDurationMinutes: 60,
-        approved: true,
-      });
-
-      expect(res.success).toBe(true);
-      expect(res.approved).toBe(true);
-      expect(res.studentUid).toBe('student_from_auth_uid');
+      await expect(
+        handleApproveTeacherPasskeyBypass({
+          classId: 'class_it101',
+          studentEmail: 'authonly@vtc.edu.hk',
+          teacherEmail: 'teacher@vtc.edu.hk',
+          bypassDurationMinutes: 60,
+          approved: true,
+        })
+      ).rejects.toThrow('Target student is not enrolled in this class.');
     });
   });
 
@@ -1953,7 +2099,7 @@ describe('WebAuthn Passkey Flows Backend', () => {
                 credentialID: 'hardware-cred-abc',
                 credentialPublicKey: Buffer.from([1, 2, 3, 4]).toString('base64'),
                 counter: 0,
-                deviceFingerprint: 'fp_123',
+                deviceFingerprint: 'mdev_fp_123456',
               }),
               ref: {
                 update: mockDocUpdate,
@@ -1962,7 +2108,14 @@ describe('WebAuthn Passkey Flows Backend', () => {
           ],
         });
 
-        // 3b. Class doc enrollment check
+        // 3b. Class doc enrollment check + authoritative Firebase Auth record
+        mockGetUser.mockResolvedValueOnce({
+          uid: 'student_alex',
+          email: 'alex@vtc.edu.hk',
+          emailVerified: true,
+          disabled: false,
+          customClaims: { role: 'student' },
+        });
         mockDocGet.mockResolvedValueOnce({
           exists: true,
           data: () => ({
@@ -1994,7 +2147,7 @@ describe('WebAuthn Passkey Flows Backend', () => {
           token,
           assertionResponse: { id: 'hardware-cred-abc' },
           clientRpId: 'it114115-2627.web.app',
-          deviceFingerprint: 'fp_123',
+          deviceFingerprint: 'mdev_fp_123456',
         });
 
         expect(res.verified).toBe(true);
@@ -2099,7 +2252,7 @@ describe('WebAuthn Passkey Flows Backend', () => {
             token: 'invalid_token_123',
             assertionResponse: { id: 'cred1' },
           })
-        ).rejects.toThrow('The scanned QR token has expired.');
+        ).rejects.toThrow('The scanned QR token is missing or expired.');
       });
 
       it('throws error when passkey is not paired with any student', async () => {
@@ -2186,7 +2339,12 @@ describe('WebAuthn Passkey Flows Backend', () => {
         const token = computeLectureQrToken(secret, interval);
         const chalDoc = {
           exists: true,
-          data: () => ({ expiresAtMillis: now + 60000, token, challenge: 'chal' }),
+          data: () => ({
+            expiresAtMillis: now + 60000,
+            token,
+            challenge: 'chal',
+            rpIdUsed: 'it114115-2627.web.app',
+          }),
         };
 
         mockDocGet.mockResolvedValueOnce({
@@ -2212,6 +2370,7 @@ describe('WebAuthn Passkey Flows Backend', () => {
               studentEmail: 'stu_1@school.edu',
               credentialID: 'cred1',
               credentialPublicKey: Buffer.from('pk').toString('base64'),
+              deviceFingerprint: 'mdev_stu1_phone',
             }),
           }],
         });
@@ -2246,6 +2405,7 @@ describe('WebAuthn Passkey Flows Backend', () => {
           challengeId: 'ch1',
           token,
           assertionResponse: { id: 'cred1' },
+          deviceFingerprint: 'mdev_stu1_phone',
         });
 
         expect(res.verified).toBe(true);
@@ -2402,7 +2562,7 @@ describe('WebAuthn Passkey Flows Backend', () => {
       });
       mockDocGet.mockResolvedValueOnce({
         exists: true,
-        data: () => ({ expiresAtMillis: now + 60000, token, challenge: 'chal' }),
+        data: () => ({ expiresAtMillis: now + 60000, token, challenge: 'chal', rpIdUsed: 'it114115-2627.web.app' }),
       });
       mockCollectionGet.mockResolvedValueOnce({
         empty: false,
@@ -2413,6 +2573,7 @@ describe('WebAuthn Passkey Flows Backend', () => {
             studentEmail: 'stu_1@school.edu',
             credentialID: 'cred1',
             credentialPublicKey: Buffer.from('pk').toString('base64'),
+            deviceFingerprint: 'mdev_stu1_phone',
           }),
         }],
       });
@@ -2430,6 +2591,7 @@ describe('WebAuthn Passkey Flows Backend', () => {
           challengeId: 'ch1',
           token,
           assertionResponse: { id: 'cred1' },
+          deviceFingerprint: 'mdev_stu1_phone',
         })
       ).rejects.toThrow('Biometric verification failed: Crypto verification failed');
     });
@@ -2446,7 +2608,7 @@ describe('WebAuthn Passkey Flows Backend', () => {
       });
       mockDocGet.mockResolvedValueOnce({
         exists: true,
-        data: () => ({ expiresAtMillis: now + 60000, token, challenge: 'chal' }),
+        data: () => ({ expiresAtMillis: now + 60000, token, challenge: 'chal', rpIdUsed: 'it114115-2627.web.app' }),
       });
       mockCollectionGet.mockResolvedValueOnce({
         empty: false,
@@ -2457,6 +2619,7 @@ describe('WebAuthn Passkey Flows Backend', () => {
             studentEmail: 'stu_1@school.edu',
             credentialID: 'cred1',
             credentialPublicKey: Buffer.from('pk').toString('base64'),
+            deviceFingerprint: 'mdev_stu1_phone',
           }),
         }],
       });
@@ -2474,6 +2637,7 @@ describe('WebAuthn Passkey Flows Backend', () => {
           challengeId: 'ch1',
           token,
           assertionResponse: { id: 'cred1' },
+          deviceFingerprint: 'mdev_stu1_phone',
         })
       ).rejects.toThrow('Passkey biometric assertion was not valid.');
     });
@@ -2485,7 +2649,7 @@ describe('WebAuthn Passkey Flows Backend', () => {
       const token = computeLectureQrToken(secret, interval);
       const chalDoc = {
         exists: true,
-        data: () => ({ expiresAtMillis: now + 60000, token, challenge: 'chal' }),
+        data: () => ({ expiresAtMillis: now + 60000, token, challenge: 'chal', rpIdUsed: 'it114115-2627.web.app' }),
       };
 
       mockDocGet.mockResolvedValueOnce({
@@ -2503,6 +2667,7 @@ describe('WebAuthn Passkey Flows Backend', () => {
             studentEmail: 'stu_1@school.edu',
             credentialID: 'cred1',
             credentialPublicKey: Buffer.from('pk').toString('base64'),
+            deviceFingerprint: 'mdev_stu1_phone',
           }),
         }],
       });
@@ -2530,6 +2695,7 @@ describe('WebAuthn Passkey Flows Backend', () => {
         challengeId: 'ch1',
         token,
         assertionResponse: { id: 'cred1' },
+        deviceFingerprint: 'mdev_stu1_phone',
       });
 
       expect(res.verified).toBe(true);

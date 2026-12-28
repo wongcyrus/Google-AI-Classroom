@@ -3,7 +3,7 @@ import { getAuth } from "firebase/auth";
 import { getFirestore } from "firebase/firestore";
 import { getStorage } from "firebase/storage";
 import { getFunctions } from "firebase/functions";
-import { initializeAppCheck, ReCaptchaEnterpriseProvider, ReCaptchaV3Provider } from "firebase/app-check";
+import { initializeAppCheck, ReCaptchaEnterpriseProvider } from "firebase/app-check";
 
 const isLocalhost = typeof window !== 'undefined' && (
   window.location.hostname === 'localhost' ||
@@ -35,16 +35,25 @@ if (!getApps().length) {
   app = getApps()[0];
 }
 
-// Initialize App Check with ReCaptchaEnterpriseProvider
-// Skip on zero-auth public spectator route (/live/:classId) so conference attendees on shared venue Wi-Fi,
-// WeChat/in-app browsers, or roaming SIMs never block Firestore connections waiting for google.com/recaptcha
 const recaptchaKey = import.meta.env.VITE_RECAPTCHA_SITE_KEY || import.meta.env.VITE_FIREBASE_RECAPTCHA_SITE_KEY;
-const isPublicSpectatorRoute = typeof window !== 'undefined' && window.location?.pathname?.startsWith('/live/');
-const enableAppCheck = import.meta.env.VITE_ENABLE_APP_CHECK !== 'false' && !isPublicSpectatorRoute;
 const isPlaceholderKey = !recaptchaKey || recaptchaKey === '6LeIxAcTAAAAAJcZVRqyHh71UMIEGNQ_MXjiZKhI';
 
 let appCheck = null;
-if (typeof window !== 'undefined' && enableAppCheck && !isPlaceholderKey) {
+
+/**
+ * Ensures Firebase App Check is initialized (can be called lazily if the user initially landed on /live/).
+ */
+export function ensureAppCheckInitialized() {
+  if (appCheck || typeof window === 'undefined') return appCheck;
+  if (import.meta.env.VITE_ENABLE_APP_CHECK === 'false' && import.meta.env.DEV) {
+    return null;
+  }
+  if (isPlaceholderKey) {
+    if (!import.meta.env.DEV) {
+      console.error('[AppCheck] Missing or placeholder reCAPTCHA Enterprise site key in production build.');
+    }
+    return null;
+  }
   try {
     const rawKey = recaptchaKey;
     const siteKey = rawKey.includes('/keys/') ? rawKey.split('/keys/')[1] : rawKey;
@@ -56,6 +65,13 @@ if (typeof window !== 'undefined' && enableAppCheck && !isPlaceholderKey) {
   } catch (err) {
     console.warn('[AppCheck] initialization notice:', err);
   }
+  return appCheck;
+}
+
+// Initialize App Check immediately on all standard authenticated routes
+const isPublicSpectatorRoute = typeof window !== 'undefined' && window.location?.pathname?.startsWith('/live/');
+if (!isPublicSpectatorRoute) {
+  ensureAppCheckInitialized();
 }
 
 const auth = getAuth(app);

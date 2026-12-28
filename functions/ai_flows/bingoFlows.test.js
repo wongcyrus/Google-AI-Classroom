@@ -75,15 +75,18 @@ const { mockTaskQueueEnqueue, mockTaskQueue } = vi.hoisted(() => {
   return { mockTaskQueueEnqueue, mockTaskQueue };
 });
 
-const { mockStorageDownload, mockStorageFile, mockStorageBucket } = vi.hoisted(() => {
+const { mockStorageDownload, mockStorageExists, mockStorageFile, mockStorageBucket } = vi.hoisted(() => {
   const mockStorageDownload = vi.fn().mockResolvedValue([Buffer.from('mockjpegbytes')]);
+  const mockStorageExists = vi.fn().mockResolvedValue([true]);
   const mockStorageFile = vi.fn(() => ({
+    exists: mockStorageExists,
     download: mockStorageDownload,
   }));
   const mockStorageBucket = {
+    name: 'test-bucket',
     file: mockStorageFile,
   };
-  return { mockStorageDownload, mockStorageFile, mockStorageBucket };
+  return { mockStorageDownload, mockStorageExists, mockStorageFile, mockStorageBucket };
 });
 
 vi.mock('firebase-admin/firestore', () => ({
@@ -135,7 +138,19 @@ describe('bingoFlows', () => {
   });
 
   describe('generateBingoQuestionBank', () => {
+    it('fails closed when classId is missing', async () => {
+      await expect(generateBingoQuestionBank({ topic: 'Docker & Networking', count: 2 })).rejects.toThrow(
+        /classId is required/
+      );
+    });
+
     it('generates multiple choice questions using Gemini structured schema', async () => {
+      mockDocGet.mockImplementation((path) => {
+        if (path === 'classes/CLASS_GEN_1') {
+          return Promise.resolve({ exists: true, data: () => ({ aiQuota: 100 }) });
+        }
+        return Promise.resolve({ exists: false });
+      });
       const mockQuestions = [
         {
           question: 'What command shows docker containers?',
@@ -154,7 +169,7 @@ describe('bingoFlows', () => {
         modelUsed: 'gemini-3.5-flash-lite',
       });
 
-      const result = await generateBingoQuestionBank({ topic: 'Docker & Networking', count: 2 });
+      const result = await generateBingoQuestionBank({ topic: 'Docker & Networking', count: 2, classId: 'CLASS_GEN_1' });
       expect(result.questions).toHaveLength(2);
       expect(result.questions[0].options[result.questions[0].correctIndex]).toBe('docker ps');
       expect(result.questions[1].options[result.questions[1].correctIndex]).toBe('443');
@@ -162,6 +177,12 @@ describe('bingoFlows', () => {
     });
 
     it('logs AI job and cost when classId is provided', async () => {
+      mockDocGet.mockImplementation((path) => {
+        if (path === 'classes/CLASS_TEST_AI_COST') {
+          return Promise.resolve({ exists: true, data: () => ({ aiQuota: 100 }) });
+        }
+        return Promise.resolve({ exists: false });
+      });
       const mockQuestions = [
         {
           question: 'What command shows docker containers?',
@@ -195,11 +216,17 @@ describe('bingoFlows', () => {
     });
 
     it('throws error if AI fails to return structured questions', async () => {
+      mockDocGet.mockImplementation((path) => {
+        if (path === 'classes/CLASS_FAIL_1') {
+          return Promise.resolve({ exists: true, data: () => ({ aiQuota: 100 }) });
+        }
+        return Promise.resolve({ exists: false });
+      });
       generateWithResilience.mockResolvedValueOnce({
         response: { output: null },
       });
 
-      await expect(generateBingoQuestionBank({ topic: 'Test' })).rejects.toThrow(
+      await expect(generateBingoQuestionBank({ topic: 'Test', classId: 'CLASS_FAIL_1' })).rejects.toThrow(
         'Failed to generate valid question bank format from AI'
       );
     });
@@ -271,10 +298,13 @@ describe('bingoFlows', () => {
       mockDocGet.mockImplementation(() => Promise.resolve({
         exists: true,
         data: () => ({
+          studentUid: 'student_1',
           result: 'pending',
           correctIndex: 2,
           options: ['A', 'B', 'C', 'D'],
           timeLimitSeconds: 45,
+          issuedAtMillis: Date.now() - 3400,
+          expiresAtMillis: Date.now() + 41600,
           strikeNumber: 1,
         }),
       }));
@@ -297,7 +327,7 @@ describe('bingoFlows', () => {
         expect.objectContaining({
           result: 'passed',
           selectedIndex: 2,
-          responseTimeSec: 3.4,
+          responseTimeSec: expect.any(Number),
           rank: 1,
           pointsAwarded: expect.any(Number),
         })
@@ -308,11 +338,13 @@ describe('bingoFlows', () => {
       mockDocGet.mockImplementation(() => Promise.resolve({
         exists: true,
         data: () => ({
+          studentUid: 'student_slower',
           result: 'pending',
           correctIndex: 1,
           options: ['A', 'B', 'C', 'D'],
           timeLimitSeconds: 30,
-          issuedAtMillis: 1727160000000,
+          issuedAtMillis: Date.now() - 4500,
+          expiresAtMillis: Date.now() + 25500,
         }),
       }));
 
@@ -348,10 +380,13 @@ describe('bingoFlows', () => {
       mockDocGet.mockImplementation(() => Promise.resolve({
         exists: true,
         data: () => ({
+          studentUid: 'student_1',
           result: 'pending',
           correctIndex: 0,
           options: ['Option A', 'Option B', 'Option C', 'Option D'],
           timeLimitSeconds: 45,
+          issuedAtMillis: Date.now() - 5100,
+          expiresAtMillis: Date.now() + 39900,
           strikeNumber: 1,
         }),
       }));
@@ -377,6 +412,7 @@ describe('bingoFlows', () => {
       mockDocGet.mockImplementation(() => Promise.resolve({
         exists: true,
         data: () => ({
+          studentUid: 'student_1',
           result: 'pending',
           correctIndex: 1,
           options: ['A', 'B', 'C', 'D'],
@@ -408,6 +444,7 @@ describe('bingoFlows', () => {
       mockDocGet.mockImplementation((path) => Promise.resolve({
         exists: true,
         data: () => ({
+          studentUid: 'student_1',
           result: 'pending',
           correctIndex: 1,
           options: ['A', 'B', 'C', 'D'],
@@ -450,6 +487,7 @@ describe('bingoFlows', () => {
         return Promise.resolve({
           exists: true,
           data: () => ({
+            studentUid: 'student_1',
             result: 'pending',
             correctIndex: 0,
             options: ['A', 'B', 'C', 'D'],
@@ -577,6 +615,7 @@ describe('bingoFlows', () => {
             exists: true,
             data: () => ({
               isCapturing: true,
+              captureStartedAt: new Date(Date.now() - 10 * 60 * 1000),
               students: { student_1: 'stu@vtc.edu.hk' },
             }),
           });
@@ -631,6 +670,7 @@ describe('bingoFlows', () => {
             exists: true,
             data: () => ({
               isCapturing: true,
+              captureStartedAt: new Date(Date.now() - 10 * 60 * 1000),
               students: { student_1: 'stu@vtc.edu.hk' },
               questionBank: [
                 {
@@ -707,6 +747,7 @@ describe('bingoFlows', () => {
         Promise.resolve({
           exists: true,
           data: () => ({
+            studentUid: 'stu_1',
             result: 'passed',
           }),
         })
@@ -776,6 +817,7 @@ describe('bingoFlows', () => {
             exists: true,
             data: () => ({
               isCapturing: true,
+              captureStartedAt: new Date(Date.now() - 10 * 60 * 1000),
               students: { other_student: 'other@test.com' },
             }),
           });
@@ -799,6 +841,7 @@ describe('bingoFlows', () => {
             exists: true,
             data: () => ({
               isCapturing: true,
+              captureStartedAt: new Date(Date.now() - 10 * 60 * 1000),
               students: { stu_1: 'stu_1@test.com' },
               questionBank: [
                 { id: 'q1', question: 'What is 2+2?', options: ['3', '4'], correctIndex: 1 }
@@ -859,6 +902,7 @@ describe('bingoFlows', () => {
             exists: true,
             data: () => ({
               isCapturing: true,
+              captureStartedAt: new Date(Date.now() - 10 * 60 * 1000),
               students: {
                 stu_1: 'stu1@test.com',
                 stu_2: 'stu2@test.com',
@@ -910,6 +954,7 @@ describe('bingoFlows', () => {
             exists: true,
             data: () => ({
               isCapturing: true,
+              captureStartedAt: new Date(Date.now() - 10 * 60 * 1000),
               students: {
                 stu_1: 'stu1@test.com',
               },
@@ -1122,10 +1167,13 @@ describe('bingoFlows', () => {
 
     it('generates dynamic question from student screen and logs AI cost', async () => {
       mockDocGet.mockImplementation((path) => {
+        if (path === 'classes/CLASS_STUDENT_SCREEN') {
+          return Promise.resolve({ exists: true, data: () => ({ aiQuota: 100 }) });
+        }
         if (path === 'classes/CLASS_STUDENT_SCREEN/livePeeks/stu_live') {
           return Promise.resolve({
             exists: true,
-            data: () => ({ screenshotUrl: 'https://storage.googleapis.com/bucket/live.jpg' }),
+            data: () => ({ screenshotUrl: 'https://storage.googleapis.com/test-bucket/screenshots/CLASS_STUDENT_SCREEN/stu_live/live.jpg' }),
           });
         }
         return Promise.resolve({ exists: false });
@@ -1186,7 +1234,7 @@ describe('bingoFlows', () => {
         if (path === 'classes/CLASS_ANTI_DECOY/livePeeks/stu_active') {
           return Promise.resolve({
             exists: true,
-            data: () => ({ screenshotUrl: 'https://storage.googleapis.com/bucket/active.jpg' }),
+            data: () => ({ screenshotUrl: 'https://storage.googleapis.com/test-bucket/screenshots/CLASS_ANTI_DECOY/stu_active/active.jpg' }),
           });
         }
         return Promise.resolve({ exists: false });
@@ -1705,6 +1753,7 @@ describe('bingoFlows', () => {
             exists: true,
             data: () => ({
               isCapturing: true,
+              captureStartedAt: new Date(Date.now() - 10 * 60 * 1000),
               students: { student_1: 'stu@vtc.edu.hk' },
             }),
           });
@@ -1751,6 +1800,7 @@ describe('bingoFlows', () => {
             exists: true,
             data: () => ({
               isCapturing: true,
+              captureStartedAt: new Date(Date.now() - 10 * 60 * 1000),
               students: { stu_1: 'stu_1@test.com' },
             }),
           });
@@ -1780,6 +1830,7 @@ describe('bingoFlows', () => {
             exists: true,
             data: () => ({
               isCapturing: true,
+              captureStartedAt: new Date(Date.now() - 10 * 60 * 1000),
               students: { stu_1: 'stu_1@test.com' },
             }),
           });
@@ -1814,6 +1865,7 @@ describe('bingoFlows', () => {
             exists: true,
             data: () => ({
               isCapturing: true,
+              captureStartedAt: new Date(Date.now() - 10 * 60 * 1000),
               students: {},
             }),
           });
@@ -1902,6 +1954,7 @@ describe('bingoFlows', () => {
               exists: true,
               data: () => ({
                 isCapturing: true,
+                captureStartedAt: new Date(Date.now() - 10 * 60 * 1000),
                 students: { s_other: true },
               }),
             });
@@ -1951,7 +2004,7 @@ describe('bingoFlows', () => {
       it('skips when student is not enrolled', async () => {
         mockDocGet.mockResolvedValueOnce({
           exists: true,
-          data: () => ({ isCapturing: true, students: {} }),
+          data: () => ({ isCapturing: true, captureStartedAt: new Date(Date.now() - 10 * 60 * 1000), students: {} }),
         });
         const res = await handleDispatchScheduledBingo({ classId: 'c1', studentUid: 's_not_enrolled' });
         expect(res.skipped).toBe(true);

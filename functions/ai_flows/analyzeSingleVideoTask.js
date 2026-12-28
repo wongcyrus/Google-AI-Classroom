@@ -2,7 +2,8 @@ import './firebase.js';
 import { onTaskDispatched } from "firebase-functions/v2/tasks";
 import { getFirestore, FieldValue } from 'firebase-admin/firestore';
 import { getStorage } from 'firebase-admin/storage';
-import { analyzeSingleVideoFlow } from './analysisFlows.js';
+import { analyzeSingleVideoFlow, computeVideoPromptHash } from './analysisFlows.js';
+import { assertScopedStoragePath } from './storagePathUtils.js';
 import { FUNCTION_REGION } from './config.js';
 import { resolveVideoDetails } from './processVideoAnalysisJob.js';
 import { estimateCost } from './cost.js';
@@ -124,15 +125,31 @@ export const analyzeSingleVideoTask = onTaskDispatched(
 
     const masterJobRef = db.collection('videoAnalysisJobs').doc(masterJobId);
     const bucketName = storage.bucket().name;
-    const { gsUri } = resolveVideoDetails(video, bucketName);
+    const { relativePath, gsUri } = resolveVideoDetails(video, bucketName);
 
-    if (!gsUri) {
+    if (!gsUri || !classId) {
       console.error(`[analyzeSingleVideoTask] Could not resolve gsUri for video:`, video);
       await recordTaskResult({
         masterJobRef,
         isSuccess: false,
         video,
         error: 'Could not resolve Cloud Storage URI for video.',
+      });
+      return;
+    }
+
+    // Defense-in-depth: strictly enforce class storage scope before invoking Gemini
+    let safeGsUri;
+    try {
+      const scopedPath = assertScopedStoragePath(relativePath, [`videos/${classId}/`, `classes/${classId}/tasks/`], { bucketName });
+      safeGsUri = `gs://${bucketName}/${scopedPath}`;
+    } catch (scopeErr) {
+      console.error(`[analyzeSingleVideoTask] Rejected out-of-scope video path:`, scopeErr.message);
+      await recordTaskResult({
+        masterJobRef,
+        isSuccess: false,
+        video,
+        error: scopeErr.message,
       });
       return;
     }
@@ -154,12 +171,12 @@ export const analyzeSingleVideoTask = onTaskDispatched(
     const promptTemplate = `The following video is from a student.\nEmail: ${video.studentEmail}\nStudent UID: ${video.studentUid}\nClass ID: ${classId}\nThe video was recorded between ${startDate} and ${endDate}.\nPlease analyze the video based on the user's prompt: "${resolvedUserPrompt}"\nIf you mention specific moments in the video, please provide timestamps in the format HH:MM:SS.`;
 
     try {
-      const crypto = await import('crypto');
-      const promptHash = crypto.createHash('sha256').update(promptTemplate).digest('hex');
+      const promptHash = await computeVideoPromptHash(classId, resolvedUserPrompt, modelToUse);
 
-      // 1. Check idempotency: avoid re-analyzing if an existing job is already completed or processing
+      // 1. Check idempotency (strictly scoped by classId + mediaPaths + promptHash)
       const existingJobsQuery = db.collection('aiJobs')
-        .where('mediaPaths', 'array-contains', gsUri)
+        .where('classId', '==', classId)
+        .where('mediaPaths', 'array-contains', safeGsUri)
         .where('promptHash', '==', promptHash)
         .orderBy('timestamp', 'desc')
         .limit(1);
@@ -193,7 +210,7 @@ export const analyzeSingleVideoTask = onTaskDispatched(
       }
 
       // 2. Check quota
-      const media = [{ media: { url: gsUri, contentType: 'video/mp4' } }];
+      const media = [{ media: { url: safeGsUri, contentType: 'video/mp4' } }];
       const estimatedCost = estimateCost(promptTemplate, media, modelToUse);
       const hasQuota = await checkQuota(classId, estimatedCost);
 
@@ -207,7 +224,7 @@ export const analyzeSingleVideoTask = onTaskDispatched(
           status: 'blocked-by-quota',
           promptText: promptTemplate,
           promptHash,
-          mediaPaths: [gsUri],
+          mediaPaths: [safeGsUri],
           cost: 0,
           modelUsed: modelToUse,
           masterJobId,
@@ -236,7 +253,7 @@ export const analyzeSingleVideoTask = onTaskDispatched(
       try {
         result = await Promise.race([
           analyzeSingleVideoFlow({
-            videoUrl: gsUri,
+            videoUrl: safeGsUri,
             prompt,
             classId,
             studentUid: video.studentUid,

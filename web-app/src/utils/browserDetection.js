@@ -205,17 +205,31 @@ export const isHonorDevice = (customUserAgent) => {
  */
 export const getAndroidChromeIntentUrl = (targetUrl) => {
   try {
-    const raw = typeof targetUrl === 'string'
-      ? targetUrl
-      : (typeof window !== 'undefined' ? window.location.href : 'https://it114115-2627.web.app');
-    const base = typeof window !== 'undefined' ? window.location.origin : 'https://it114115-2627.web.app';
-    const parsed = new URL(raw, base);
-    const hostAndPath = `${parsed.host}${parsed.pathname}${parsed.search}${parsed.hash}`;
-    const scheme = parsed.protocol.replace(':', '') || 'https';
+    if (typeof window === 'undefined' || !window.location?.origin) {
+      return '';
+    }
+    const baseOrigin = window.location.origin;
+    const raw = typeof targetUrl === 'string' && targetUrl.trim() ? targetUrl.trim() : window.location.href;
+    const parsed = new URL(raw, baseOrigin);
+
+    // Restrict strictly to same-origin HTTPS (or http on localhost) to prevent Intent parameter/open-redirect injection
+    const isLocalHost = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
+    if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && isLocalHost)) {
+      return '';
+    }
+    if (parsed.origin !== baseOrigin) {
+      return '';
+    }
+
+    // Strip fragment (#...) and percent-encode ';' and '#' in path/query so attacker cannot inject #Intent;... parameters
+    const safePath = parsed.pathname.replace(/;/g, '%3B').replace(/#/g, '%23');
+    const safeSearch = parsed.search.replace(/;/g, '%3B').replace(/#/g, '%23');
+    const hostAndPath = `${parsed.host}${safePath}${safeSearch}`;
+    const scheme = parsed.protocol.replace(':', '');
     return `intent://${hostAndPath}#Intent;scheme=${scheme};package=com.android.chrome;end`;
   } catch (err) {
-    console.warn('[getAndroidChromeIntentUrl] Error constructing intent URI:', err);
-    return typeof targetUrl === 'string' ? targetUrl : (typeof window !== 'undefined' ? window.location.href : '');
+    console.warn('[getAndroidChromeIntentUrl] Rejected unsafe intent URI:', err);
+    return '';
   }
 };
 
@@ -366,22 +380,33 @@ export const isHandheldPhone = (customUserAgent, customTouchPoints, customWidth,
  * @returns {boolean} True if mobile device, false otherwise.
  */
 export const isMobileDevice = (customUserAgent, customWidth, customHeight) => {
-  const width = customWidth !== undefined
-    ? customWidth
-    : (typeof window !== 'undefined' ? window.innerWidth : 1024);
+  // Never treat a resized desktop browser window as mobile (prevents bypassing Chrome/desktop enforcement)
+  if (
+    isHandheldPhone(customUserAgent, undefined, customWidth, customHeight) ||
+    isTabletDevice(customUserAgent, undefined, customWidth, customHeight)
+  ) {
+    return true;
+  }
 
-  const height = customHeight !== undefined
-    ? customHeight
-    : (typeof window !== 'undefined' ? window.innerHeight : 800);
+  const userAgent = customUserAgent !== undefined
+    ? customUserAgent
+    : (typeof navigator !== 'undefined' ? navigator.userAgent : '') || '';
+  const isDesktopOsUa = /Windows NT|Macintosh|Linux x86_64|X11|CrOS/i.test(userAgent);
+  const touchPoints = typeof navigator !== 'undefined' ? (navigator.maxTouchPoints || 0) : 0;
 
-  // Portrait phone/tablet or small responsive screen
-  if (width <= 768) return true;
+  if (touchPoints > 0 && !isDesktopOsUa) {
+    const width = customWidth !== undefined
+      ? customWidth
+      : (typeof window !== 'undefined' ? window.innerWidth : 1024);
+    const height = customHeight !== undefined
+      ? customHeight
+      : (typeof window !== 'undefined' ? window.innerHeight : 800);
+    if (width <= 768 || (height <= 550 && width <= 1024)) {
+      return true;
+    }
+  }
 
-  // Landscape phone
-  if (height <= 550 && width <= 1024) return true;
-
-  return isHandheldPhone(customUserAgent, undefined, customWidth, customHeight) ||
-    isTabletDevice(customUserAgent, undefined, customWidth, customHeight);
+  return false;
 };
 
 

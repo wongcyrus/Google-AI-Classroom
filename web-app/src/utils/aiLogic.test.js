@@ -249,7 +249,7 @@ describe('Firebase AI Logic - aiLogic.js', () => {
 
       const session = createLiveSubtitleSession({
         targetLanguage: 'en',
-        currentUser: { email: 'teacher@staff.vtc.edu.hk' }
+        currentUser: { email: 'teacher@vtc.edu.hk' }
       });
 
       await expect(session.connect()).resolves.not.toThrow();
@@ -263,7 +263,7 @@ describe('Firebase AI Logic - aiLogic.js', () => {
 
       const session = createLiveSubtitleSession({
         targetLanguage: 'en',
-        currentUser: { email: 'teacher@staff.vtc.edu.hk' }
+        currentUser: { email: 'teacher@vtc.edu.hk' }
       });
 
       await expect(session.connect()).rejects.toThrow(/Firebase App Check token is invalid/);

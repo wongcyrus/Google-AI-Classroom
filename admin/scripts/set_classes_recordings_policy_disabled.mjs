@@ -12,25 +12,15 @@
 
 import { initializeApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
+import { resolveExplicitProjectId } from './_projectGuard.mjs';
 
-function parseArgs() {
-  const args = {
-    dryRun: false,
-    project: process.env.GCLOUD_PROJECT || process.env.GOOGLE_CLOUD_PROJECT || 'it114115-2627',
-  };
-
-  for (const arg of process.argv.slice(2)) {
-    if (arg === '--dry-run') {
-      args.dryRun = true;
-    } else if (arg.startsWith('--project=')) {
-      args.project = arg.split('=')[1].trim();
-    }
-  }
-  return args;
-}
-
-const args = parseArgs();
-const projectId = args.project;
+const dryRun = process.argv.includes('--dry-run');
+const projectId = resolveExplicitProjectId({
+  allowProduction: true,
+  prodConfirmFlag: '--confirm-production',
+  usage: 'node admin/scripts/set_classes_recordings_policy_disabled.mjs --project=<projectId> [--confirm-production] [--dry-run]',
+});
+const args = { dryRun, project: projectId };
 
 console.log('='.repeat(70));
 console.log(` SET STUDENT RECORDINGS POLICY TO DISABLED (DO NOT SHARE)`);

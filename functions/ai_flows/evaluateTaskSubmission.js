@@ -7,7 +7,7 @@ import { getFunctions } from 'firebase-admin/functions';
 import { CORS_ORIGINS, FUNCTION_REGION } from './config.js';
 import { generateWithResilience } from './analysisFlows.js';
 import { logJob } from './jobLogger.js';
-import { calculateCost, estimateCost, extractUsageTokens } from './cost.js';
+import { calculateCost, estimateCost, extractUsageTokens, assertAllowedAiModel } from './cost.js';
 import { checkQuota } from './quotaManagement.js';
 import { assertTeacherInClass } from './authHelpers.js';
 
@@ -187,7 +187,7 @@ export const handleEvaluateTaskSubmission = async ({
   const effectiveSteps = rubricSteps || taskData.rubricSteps || [];
   const maxScore = taskData.maxScore || 100;
 
-  // 2. Resolve Video Path (check attempt/submission doc if compiledVideoPath not explicitly provided)
+  // 2. Resolve Video Path (never trust student-writable latestAttempt map; strictly scope to this student's submission folder)
   const submissionRef = taskRef.collection('submissions').doc(studentUid);
   const attemptRef = submissionRef.collection('attempts').doc(String(attemptNumber));
 
@@ -204,15 +204,11 @@ export const handleEvaluateTaskSubmission = async ({
         const subSnap = await submissionRef.get();
         if (subSnap?.exists) {
           const subData = subSnap.data() || {};
-          resolvedVideoPath =
-            subData.compiledVideoPath ||
-            subData.latestAttempt?.compiledVideoPath ||
-            subData.videoPath ||
-            null;
+          resolvedVideoPath = subData.compiledVideoPath || subData.videoPath || null;
         }
       }
     } catch {
-      // Fall back to default convention path
+      // Fall back to deterministic server-side submission path
     }
   }
 
@@ -221,9 +217,10 @@ export const handleEvaluateTaskSubmission = async ({
   const rawEffectiveVideoPath =
     resolvedVideoPath ||
     `classes/${classId}/tasks/${taskId}/submissions/${studentUid}/attempt_${attemptNumber}.mp4`;
+  // Strictly scope to THIS task & THIS student's submission directory (never teacher demos or classmates' videos)
   const effectiveVideoPath = assertScopedStoragePath(
     rawEffectiveVideoPath,
-    [`classes/${classId}/tasks/`, `videos/${classId}/`],
+    [`classes/${classId}/tasks/${taskId}/submissions/${studentUid}/`],
     { bucketName }
   );
   const gcsUri = `gs://${bucketName}/${effectiveVideoPath}`;
@@ -289,7 +286,7 @@ Respond strictly with valid JSON conforming to this schema:
 
 Return ONLY raw JSON. Do not wrap in markdown code fence blocks (\`\`\`json).`;
 
-  const preferredModel = model || taskData.model || 'gemini-3.8-flash';
+  const preferredModel = assertAllowedAiModel(model || taskData.model, 'gemini-3.8-flash');
   const estCost = estimateCost(
     promptText,
     [{ media: { url: gcsUri, contentType: 'video/mp4' } }],
@@ -540,12 +537,30 @@ export const enqueueTaskEvaluation = async ({
     console.log(`[enqueueTaskEvaluation] Enqueued task evaluation: ${sanitizedTaskId}`);
     return { enqueued: true, taskId: sanitizedTaskId };
   } catch (queueErr) {
-    console.warn('[enqueueTaskEvaluation] Cloud Tasks enqueue failed, executing directly in background:', queueErr.message);
-    // Direct async execution fallback (for test runners, local emulators, or queue setup lag)
-    handleEvaluateTaskSubmission(payload).catch((execErr) => {
-      console.error('[enqueueTaskEvaluation] Fallback execution failed:', execErr);
-    });
-    return { enqueued: false, fallbackExecuted: true };
+    // Allow direct awaited execution ONLY in local emulator or unit tests; fail closed in production
+    // (detached background promises get reaped after HTTP completion and bypass Cloud Tasks concurrency caps)
+    const isLocalOrTest =
+      process.env.FUNCTIONS_EMULATOR === 'true' ||
+      process.env.VITEST === 'true' ||
+      process.env.NODE_ENV === 'test';
+    if (isLocalOrTest) {
+      console.warn('[enqueueTaskEvaluation] Local/test Cloud Tasks fallback (awaited):', queueErr.message);
+      await handleEvaluateTaskSubmission(payload);
+      return { enqueued: false, fallbackExecuted: true };
+    }
+    console.error('[enqueueTaskEvaluation] Cloud Tasks enqueue failed in production (fail-closed):', queueErr);
+    try {
+      const taskRef = db.collection('classes').doc(classId).collection('tasks').doc(taskId);
+      const attemptRef = taskRef.collection('submissions').doc(studentUid).collection('attempts').doc(String(attemptNumber));
+      const submissionRef = taskRef.collection('submissions').doc(studentUid);
+      await Promise.all([
+        attemptRef.set({ status: 'evaluation_queue_failed', queueError: queueErr.message, updatedAt: new Date() }, { merge: true }),
+        submissionRef.set({ status: 'evaluation_queue_failed', queueError: queueErr.message, updatedAt: new Date() }, { merge: true }),
+      ]);
+    } catch (revertErr) {
+      console.error('[enqueueTaskEvaluation] Could not mark evaluation_queue_failed:', revertErr);
+    }
+    throw new HttpsError('unavailable', `Failed to enqueue task evaluation: ${queueErr.message}`);
   }
 };
 
@@ -584,6 +599,7 @@ export const evaluateTaskSubmission = onCall(
   {
     region: FUNCTION_REGION,
     cors: CORS_ORIGINS,
+    enforceAppCheck: true,
     timeoutSeconds: 300,
     memory: '1GiB',
   },
